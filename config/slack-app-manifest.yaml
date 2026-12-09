@@ -1,0 +1,49 @@
+# The factory's Slack app. Paste it at https://api.slack.com/apps > Create New App > From a manifest.
+# Socket Mode: Slack never calls the laptop, the factory opens the connection, so no public URL.
+# Scopes and events follow Archon 0.18.0's Slack guide (docs/adapters/slack.md), minus the optional
+# group-DM ones and the read-every-channel-message event: the bot answers mentions, DMs and buttons.
+display_information:
+  name: factory
+  description: The local software factory (Archon on one laptop)
+features:
+  app_home:
+    # Lets you write to the bot in a direct message.
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+  bot_user:
+    display_name: factory
+    always_online: false
+  slash_commands:
+    - command: /archon
+      description: Start a conversation with the factory
+      usage_hint: "<message>"
+      should_escape: false
+    - command: /archon-workflow
+      description: "Factory runs: list, status, run, respond, abandon, resume"
+      usage_hint: "<subcommand>"
+      should_escape: false
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read  # @factory in a channel
+      - chat:write         # post and edit its messages
+      - channels:history   # read the thread it is in (public channel)
+      - channels:join      # join a public channel it is invited to
+      - groups:history     # read the thread it is in (private channel)
+      - im:history         # direct messages
+      - im:read
+      - im:write
+      - reactions:write    # 🔄 ✅ ❌ on the message that started a run
+      - commands           # /archon and /archon-workflow
+      - users:read         # your display name in Archon
+settings:
+  event_subscriptions:
+    bot_events:
+      - app_mention
+      - message.im
+  # Buttons (answers to questions, Cancel) ride the Socket Mode connection.
+  interactivity:
+    is_enabled: true
+  org_deploy_enabled: false
+  socket_mode_enabled: true
+  token_rotation_enabled: false

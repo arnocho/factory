@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Control the local factory: one Colima VM named "factory", one Archon container inside it.
-# Usage: scripts/factory start | stop | status | logs | build | sources | cli <archon args...>
+# Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | cli <archon args...>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -66,12 +66,66 @@ EOF
     # The watcher loads its sources once, when it starts: restart the container.
     dc restart app
     ;;
+  slack)
+    # Finish the Slack connection, once the app exists and its tokens are in .env (see README).
+    # The channel and member ids are not secrets, but they stay out of this public repository:
+    # they go to the data volume only.
+    channel="${2:?usage: scripts/factory slack <channel-id C...> <your-member-id U...>}"
+    member="${3:?usage: scripts/factory slack <channel-id C...> <your-member-id U...>}"
+    [[ "$channel" =~ ^[CG][A-Z0-9]{6,}$ ]] || { echo "Not a Slack channel id: $channel"; exit 2; }
+    [[ "$member" =~ ^[UW][A-Z0-9]{6,}$ ]] || { echo "Not a Slack member id: $member"; exit 2; }
+    wait_healthy() {
+      for _ in $(seq 60); do curl -fsS "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && return 0; sleep 2; done
+      echo "Archon did not come back healthy: scripts/factory logs"; exit 1
+    }
+    # .env is read when the container is created, not on a restart.
+    dc up -d --force-recreate
+    wait_healthy
+    dc exec -T -u appuser -e CHANNEL="$channel" -e MEMBER="$member" app sh -s <<'EOF'
+set -eu
+# Check the secrets are there without printing them.
+[ -n "${SLACK_BOT_TOKEN:-}" ] && [ -n "${SLACK_APP_TOKEN:-}" ] \
+  || { echo "SLACK_BOT_TOKEN or SLACK_APP_TOKEN is empty in .env"; exit 1; }
+# Without this list the bot obeys anyone in the workspace.
+[ "${SLACK_ALLOWED_USER_IDS:-}" = "$MEMBER" ] \
+  || { echo "Add SLACK_ALLOWED_USER_IDS=$MEMBER to .env, then run this again"; exit 1; }
+# Every question that waits for you is also posted, with its buttons, in this channel.
+python3 - <<'PY'
+import os, re
+path = "/.archon/config.yaml"
+text = open(path).read()
+block = ("# factory: Slack notices, written by scripts/factory slack\n"
+         "attentionNotices:\n"
+         "  - platform: slack\n"
+         f"    destination: {os.environ['CHANNEL']}\n"
+         "# end factory: Slack notices\n")
+text = re.sub(r"# factory: Slack notices.*?# end factory: Slack notices\n", "", text, flags=re.S)
+open(path, "w").write(text.rstrip("\n") + "\n\n" + block)
+print("attentionNotices: questions go to channel " + os.environ["CHANNEL"])
+PY
+# Your Slack account acts as you in Archon: it can answer the runs the factory starts in your name.
+cli() { bun --cwd /app/packages/cli src/cli.ts "$@"; }
+user=$(cli user list 2>/dev/null | awk '/cli:arnocho/ {print $1}')
+[ -n "$user" ] || { echo "No Archon user with the identity cli:arnocho"; exit 1; }
+cli user list 2>/dev/null | grep -q "slack:$MEMBER" || cli user link "$user" "slack:$MEMBER" --move
+cli user role "$user" admin
+EOF
+    # The server reads attentionNotices when it starts.
+    dc restart app
+    wait_healthy
+    echo "Slack, as /api/health reports it:"
+    curl -fsS "http://127.0.0.1:$PORT/api/health" | python3 -c '
+import json, sys
+health = json.load(sys.stdin)
+found = {k: v for k, v in health.items() if "slack" in json.dumps(v).lower()}
+print(json.dumps(found, indent=2) if found else "nothing about Slack yet: scripts/factory logs")'
+    ;;
   cli)
     shift
     dc exec -u appuser app bun run cli "$@"
     ;;
   *)
-    echo "Usage: scripts/factory start | stop | status | logs | build | sources | cli <archon args...>"
+    echo "Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | cli <archon args...>"
     exit 2
     ;;
 esac
