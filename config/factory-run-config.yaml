@@ -1,0 +1,22 @@
+# Models for the factory's roles: the "balanced" setup chosen on 2026-12-09.
+# Opus where a weak call costs the most: the plan, the two reviews and the merge decision.
+# Sonnet for building, the checks and the short judgments.
+# Claude Code only, on the subscription: no Codex, no paid API.
+aliases:
+  '@planner': { provider: claude, model: opus }
+  '@reviewer': { provider: claude, model: opus }
+  '@product-reviewer': { provider: claude, model: opus }
+  '@land-gate': { provider: claude, model: opus }
+  '@builder': { provider: claude, model: sonnet }
+  '@manager': { provider: claude, model: sonnet }
+  '@test-checker': { provider: claude, model: sonnet }
+  '@simplifier': { provider: claude, model: sonnet }
+  '@host': { provider: claude, model: sonnet }
+  '@judge': { provider: claude, model: sonnet }
+  '@link': { provider: claude, model: sonnet }
+  '@verdict': { provider: claude, model: sonnet }
+# Fallback for any role without an alias: Claude too, never another provider.
+tiers:
+  large: { provider: claude, model: opus }
+  medium: { provider: claude, model: sonnet }
+  small: { provider: claude, model: haiku }

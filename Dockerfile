@@ -1,0 +1,14 @@
+# Archon 0.18.0 plus a real Node.js and npm, so the factory's agent runs the same checks as CI
+# (lint, typecheck, tests, build) before it opens a pull request. The Archon image only has
+# Bun's `node` fallback, at the end of PATH, which /usr/local/bin/node now comes before.
+#
+# Node comes from the official image, pinned by digest. 26.14.0 is the newest Node 26 the
+# official image publishes on 2026-12-09 (nodejs.org released 26.15.0 on 2026-12-07).
+FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node
+
+FROM ghcr.io/coleam00/archon:0.18.0@sha256:98db0acbfe4c8b622dcc855d8ac02ff75c280883e31a7893c39da16183ae71fa
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && node --version && npm --version

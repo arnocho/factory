@@ -10,7 +10,7 @@ Everything else runs locally.
 
 | Part | Where |
 |---|---|
-| Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker |
+| Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
 | Model | Claude Code, on a subscription token from `claude setup-token` |
@@ -23,13 +23,17 @@ The work happens in a separate repository: `palette-lab`, a small Next.js color 
 
 ```bash
 cp .env.example .env      # then fill in the tokens
-scripts/factory start     # starts the VM and Archon
+scripts/factory start     # starts the VM and Archon (builds the image the first time)
+scripts/factory build     # rebuilds the image from Dockerfile and restarts Archon
 scripts/factory status    # VM, container and console health
 scripts/factory logs
 scripts/factory stop
 ```
 
 The Archon console is at `http://127.0.0.1:3000`. It listens on the laptop only.
+
+`config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan, the two
+reviews and the merge decision, Sonnet for the rest. Archon runs at most two runs at once.
 
 ## Rules
 

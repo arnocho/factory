@@ -6,7 +6,9 @@
 services:
   app:
     # 0.18.0, released 2026-12-02. The digest is the multi-arch index, read from ghcr.io on 2026-12-09.
-    image: ghcr.io/coleam00/archon:0.18.0@sha256:98db0acbfe4c8b622dcc855d8ac02ff75c280883e31a7893c39da16183ae71fa
+    # Archon 0.18.0 plus Node 26 and npm, built from ./Dockerfile by `scripts/factory build`.
+    image: factory-archon:0.18.0-node26
+    pull_policy: never
     restart: unless-stopped
     env_file:
       - path: .env
@@ -22,6 +24,10 @@ services:
       # No anonymous telemetry.
       ARCHON_TELEMETRY_DISABLED: "1"
       DO_NOT_TRACK: "1"
+      # Fixed machine name for the bindings: the container's own hostname changes on every recreate.
+      ARCHON_TRIGGER_HOST: factory
+      # The Archon user runs act as, the same for the server and the CLI.
+      ARCHON_USER_ID: arnocho
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

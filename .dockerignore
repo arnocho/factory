@@ -1,0 +1,3 @@
+# The build needs only the Dockerfile: never send .env or anything else to the Docker daemon.
+*
+!Dockerfile

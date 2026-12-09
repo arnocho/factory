@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Control the local factory: one Colima VM named "factory", one Archon container inside it.
-# Usage: scripts/factory start | stop | status | logs | cli <archon args...>
+# Usage: scripts/factory start | stop | status | logs | build | cli <archon args...>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,10 +8,14 @@ PROFILE="factory"
 # Talk to the factory VM only, whatever the active Docker context is.
 export DOCKER_HOST="unix://$HOME/.colima/$PROFILE/docker.sock"
 PORT=3000
+IMAGE="factory-archon:0.18.0-node26"
 
 dc() { docker-compose --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" "$@"; }
 
 vm_running() { colima status "$PROFILE" >/dev/null 2>&1; }
+
+# Archon plus Node 26, from ./Dockerfile; only the Dockerfile is sent (see .dockerignore).
+build_image() { docker build -t "$IMAGE" "$ROOT"; }
 
 case "${1:-status}" in
   start)
@@ -20,7 +24,12 @@ case "${1:-status}" in
       colima start "$PROFILE" --cpus 4 --memory 6 --disk 30 \
         --vm-type vz --mount-type virtiofs --mount none --activate=false
     fi
+    docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
     dc up -d
+    ;;
+  build)
+    build_image
+    dc up -d --force-recreate
     ;;
   stop)
     if vm_running; then
@@ -44,7 +53,7 @@ case "${1:-status}" in
     dc exec -u appuser app bun run cli "$@"
     ;;
   *)
-    echo "Usage: scripts/factory start | stop | status | logs | cli <archon args...>"
+    echo "Usage: scripts/factory start | stop | status | logs | build | cli <archon args...>"
     exit 2
     ;;
 esac
