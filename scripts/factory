@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Control the local factory: one Colima VM named "factory", one Archon container inside it.
-# Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | cli <archon args...>
+# Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | tracker | cli <archon args...>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -141,12 +141,41 @@ health = json.load(sys.stdin)
 found = {k: v for k, v in health.items() if "slack" in json.dumps(v).lower()}
 print(json.dumps(found, indent=2) if found else "nothing about Slack yet: scripts/factory logs")'
     ;;
+  tracker)
+    # Turn on Archon's item tracker for every registered GitHub project: a status comment on each
+    # issue the factory works on, and a new comment for each question it asks, so triage's
+    # questions show on the issue. scripts/forge-sync.py carries the replies back.
+    require_idle
+    dc exec -T -u appuser app sh -s <<'EOF'
+set -eu
+bun --cwd /app/packages/cli src/cli.ts project list --json 2>/dev/null > /tmp/projects.json
+python3 - <<'PY'
+import json, re
+projects = [p for p in json.load(open("/tmp/projects.json"))["projects"]
+            if "github.com" in (p.get("repository_url") or "")]
+lines = ["# factory: item tracker, written by scripts/factory tracker", "itemTracker:",
+         "  includeUsage: false", "  projects:"]
+for p in projects:
+    lines += [f"    - project: {p['key']}",
+              f"      repo: {{ host: github.com, path: {p['key']} }}",
+              "      keys:",
+              "        - { prefix: 'issue-', kind: issue }"]
+lines.append("# end factory: item tracker")
+path = "/.archon/config.yaml"
+text = re.sub(r"# factory: item tracker.*?# end factory: item tracker\n", "", open(path).read(), flags=re.S)
+open(path, "w").write(text.rstrip("\n") + "\n\n" + "\n".join(lines) + "\n")
+print("item tracker on for: " + ", ".join(p["key"] for p in projects))
+PY
+EOF
+    # The server reads itemTracker when it starts.
+    dc restart app
+    ;;
   cli)
     shift
     dc exec -u appuser app bun run cli "$@"
     ;;
   *)
-    echo "Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | cli <archon args...>"
+    echo "Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | tracker | cli <archon args...>"
     exit 2
     ;;
 esac

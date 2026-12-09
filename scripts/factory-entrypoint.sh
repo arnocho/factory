@@ -27,6 +27,19 @@ helper() {
   ) &
 }
 
+# The factory's chat skills (config/skills), refreshed at every start: Claude's home is a volume,
+# so the image cannot put them there itself.
+mkdir -p /home/appuser/.claude/skills
+for skill in /opt/factory/skills/*/; do
+  name=$(basename "$skill")
+  rm -rf "/home/appuser/.claude/skills/$name"
+  cp -R "$skill" "/home/appuser/.claude/skills/$name"
+done
+chown -R appuser:appuser /home/appuser/.claude/skills
+
+# The factory's rules for every project's triage (config/policy), into each triage binding.
+gosu appuser python3 /usr/local/bin/factory-apply-policies || true
+
 cd /app
 helper wake bun --cwd /app/packages/cli src/cli.ts workflow wake --watch --json
 helper forge-sync python3 /usr/local/bin/factory-forge-sync

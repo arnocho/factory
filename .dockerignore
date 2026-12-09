@@ -3,3 +3,6 @@
 !Dockerfile
 !scripts/forge-sync.py
 !scripts/factory-entrypoint.sh
+!scripts/apply-policies.py
+!config/skills/**
+!config/policy/**

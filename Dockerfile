@@ -17,4 +17,11 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # (see scripts/factory-entrypoint.sh and scripts/forge-sync.py).
 COPY scripts/forge-sync.py /usr/local/bin/factory-forge-sync
 COPY scripts/factory-entrypoint.sh /usr/local/bin/factory-entrypoint
-RUN chmod 0755 /usr/local/bin/factory-forge-sync /usr/local/bin/factory-entrypoint
+COPY scripts/apply-policies.py /usr/local/bin/factory-apply-policies
+RUN chmod 0755 /usr/local/bin/factory-forge-sync /usr/local/bin/factory-entrypoint /usr/local/bin/factory-apply-policies
+# The factory's own chat skills (the request interview); the entrypoint installs them into
+# Claude's home, which is a volume, at every start.
+COPY config/skills /opt/factory/skills
+# The factory's rules for every project (the triage bar); scripts/apply-policies.py points
+# each project's triage at them.
+COPY config/policy /opt/factory/policy

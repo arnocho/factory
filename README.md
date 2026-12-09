@@ -12,7 +12,8 @@ Everything else runs locally.
 |---|---|
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
 | GitHub watcher | `archon workflow wake --watch`, started next to the server in the same container: reads the repository every 60 seconds, no webhook, no public URL |
-| Merge sync | `scripts/forge-sync.py`, in the same container: when a pull request is merged or closed directly on GitHub, it answers Archon's merge question so the ticket still ends the factory way |
+| GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, and carries triage's questions and their answers between the issue and Archon |
+| Request interview | `config/skills/factory-intake`, a skill of the chat agent: a request typed in Slack gets questions first, then becomes a precise issue on the owner's go |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
 | Model | Claude Code, on a subscription token from `claude setup-token` |
@@ -29,6 +30,7 @@ scripts/factory start     # starts the VM and Archon (builds the image the first
 scripts/factory build     # rebuilds the image from Dockerfile and restarts Archon
 scripts/factory sources   # rewrites what the watcher reads on GitHub, then restarts it
 scripts/factory slack <channel> <member>   # finishes the Slack connection (see Slack)
+scripts/factory tracker   # posts each ticket's status and questions on its issue
 scripts/factory status    # VM, container and console health
 scripts/factory logs
 scripts/factory stop
@@ -54,6 +56,21 @@ Slack talks to the factory over Socket Mode: the factory opens the connection, s
    (channel details, at the bottom).
 6. Run `scripts/factory slack <channel-id> <member-id>`. It restarts Archon with the tokens, posts every
    question that waits for you in that channel, and lets your Slack account act as you in Archon.
+
+## Questions before the work
+
+A vague ticket gets questions before anyone builds it.
+
+- **From an issue.** Triage holds every issue, in every project, to the factory's own bar
+  (`config/policy/triage.md`, given to each project's triage at start by `scripts/apply-policies.py`): the goal, what changes, how to check it is done, a
+  visual direction for anything visible, and what is out of scope. When something is missing, it asks at
+  most five questions, each with a proposed answer. They show in Archon, in the Slack channel and on the
+  issue. Answer in any of the three: a comment on the issue counts (it may start with `build`, `split`,
+  `reshape` or `drop` to pick that option; anything else is an answer in your own words, and "ok" accepts
+  the proposed answers). Triage then runs again with the answers. Answer by writing: the `reshape` button
+  closes the ticket so you can rewrite it yourself.
+- **From Slack.** `@factory add a stylish homepage` gets the same questions in the thread, then a draft
+  issue. On your go, the bot creates the issue with the `factory` label and the pipeline starts.
 
 ## Rules
 
