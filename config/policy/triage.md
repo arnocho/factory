@@ -28,8 +28,9 @@ an item whose only open detail has one obvious answer in the existing code. Buil
 - Each is one question the maintainer can answer in a line, followed by `Proposed:` and the answer
   you would pick, so that "ok" is a valid reply.
 - Write them in the language the item is written in.
-- In `why`, say in one sentence what is missing, and that answering the questions in the maintainer's
-  own words starts triage again with the answers.
+- In `why`, say in one sentence what is missing, and that the maintainer answers by writing: a comment
+  on the issue in their own words starts triage again with the answers, and "ok" accepts every
+  proposed answer. Choosing `reshape` instead closes the item for them to rewrite.
 
 ## Answers
 

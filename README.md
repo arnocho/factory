@@ -12,7 +12,7 @@ Everything else runs locally.
 |---|---|
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
 | GitHub watcher | `archon workflow wake --watch`, started next to the server in the same container: reads the repository every 60 seconds, no webhook, no public URL |
-| GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, and carries triage's questions and their answers between the issue and Archon |
+| GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, announces every open question in Slack, and carries the answers to triage's questions between the issue and Archon |
 | Request interview | `config/skills/factory-intake`, a skill of the chat agent: a request typed in Slack gets questions first, then becomes a precise issue on the owner's go |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
@@ -62,13 +62,14 @@ Slack talks to the factory over Socket Mode: the factory opens the connection, s
 A vague ticket gets questions before anyone builds it.
 
 - **From an issue.** Triage holds every issue, in every project, to the factory's own bar
-  (`config/policy/triage.md`, given to each project's triage at start by `scripts/apply-policies.py`): the goal, what changes, how to check it is done, a
-  visual direction for anything visible, and what is out of scope. When something is missing, it asks at
-  most five questions, each with a proposed answer. They show in Archon, in the Slack channel and on the
-  issue. Answer in any of the three: a comment on the issue counts (it may start with `build`, `split`,
-  `reshape` or `drop` to pick that option; anything else is an answer in your own words, and "ok" accepts
-  the proposed answers). Triage then runs again with the answers. Answer by writing: the `reshape` button
-  closes the ticket so you can rewrite it yourself.
+  (`config/policy/triage.md`, given to each project's triage at start by `scripts/apply-policies.py`): the goal,
+  what changes, how to check it is done, a visual direction for anything visible, and what is out of scope.
+  When something is missing, it asks at most five questions, each with a proposed answer. Archon shows them
+  in its console and posts them on the issue. It sends nothing to Slack for a question a finished stage left,
+  so `scripts/forge-sync.py` announces each one in the Slack channel. Answer by writing a comment on the
+  issue ("ok" accepts the proposed answers; a comment that starts with `build`, `split`, `reshape` or `drop`
+  picks that option), or tell the bot in Slack. Triage then runs again with the answers. `reshape` closes
+  the ticket so you can rewrite it yourself.
 - **From Slack.** `@factory add a stylish homepage` gets the same questions in the thread, then a draft
   issue. On your go, the bot creates the issue with the `factory` label and the pipeline starts.
 
