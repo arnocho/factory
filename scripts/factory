@@ -17,6 +17,23 @@ vm_running() { colima status "$PROFILE" >/dev/null 2>&1; }
 # Archon plus Node 26, from ./Dockerfile; only the Dockerfile is sent (see .dockerignore).
 build_image() { docker build -t "$IMAGE" "$ROOT"; }
 
+# A restart kills the process of every running run, which then stays "running, owner not
+# answering" until it is resumed. Refuse while one runs; FORCE=1 overrides.
+require_idle() {
+  [[ "${FORCE:-}" == 1 ]] && return 0
+  vm_running || return 0
+  local running
+  running=$(dc exec -T -u appuser app python3 -c '
+import sqlite3
+db = sqlite3.connect("file:/.archon/archon.db?mode=ro", uri=True)
+print(db.execute("select count(*) from remote_agent_workflow_runs where status = ?", ("running",)).fetchone()[0])
+' 2>/dev/null || echo 0)
+  if [[ "$running" != 0 ]]; then
+    echo "$running run(s) working now: a restart would kill them. Wait until the Runs tab shows none, or run again with FORCE=1."
+    exit 1
+  fi
+}
+
 case "${1:-status}" in
   start)
     if ! vm_running; then
@@ -28,11 +45,13 @@ case "${1:-status}" in
     dc up -d
     ;;
   build)
+    require_idle
     build_image
     dc up -d --force-recreate --remove-orphans
     ;;
   stop)
     if vm_running; then
+      require_idle
       dc stop || true
       colima stop "$PROFILE"
     fi
@@ -51,6 +70,7 @@ case "${1:-status}" in
   sources)
     # Write /.archon/sources.json, what the watcher reads on GitHub: the pack's `factory` label
     # binding for palette-lab (only the owner's label counts), read every 60 seconds.
+    require_idle
     dc exec -T -u appuser app python3 - <<'EOF'
 import glob, json
 b = json.load(open(glob.glob("/.archon/bindings/arnocho/palette-lab/*-order-on-label-*.json")[0]))
@@ -79,6 +99,7 @@ EOF
       echo "Archon did not come back healthy: scripts/factory logs"; exit 1
     }
     # .env is read when the container is created, not on a restart.
+    require_idle
     dc up -d --force-recreate
     wait_healthy
     dc exec -T -u appuser -e CHANNEL="$channel" -e MEMBER="$member" app sh -s <<'EOF'
