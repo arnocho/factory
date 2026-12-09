@@ -1,44 +1,81 @@
-# Archon, run from the official pre-built image.
+# Archon, run from the official pre-built image plus Node 26 (see Dockerfile).
 # Based on deploy/docker-compose.yml from github.com/coleam00/Archon at tag v0.18.0.
-# Changes from upstream: image pinned by digest, console published on 127.0.0.1 only,
-# non-secret settings here, secrets only in .env (never committed).
+# Changes from upstream: base image pinned by digest, console published on 127.0.0.1 only,
+# a second service that watches GitHub, non-secret settings here, secrets only in .env (never committed).
+
+# What both services share: the image, the secrets, the settings and the two volumes.
+x-archon: &archon
+  # Archon 0.18.0 (released 2026-12-02, multi-arch digest read from ghcr.io on 2026-12-09)
+  # plus Node 26 and npm, built from ./Dockerfile by `scripts/factory build`.
+  image: factory-archon:0.18.0-node26
+  pull_policy: never
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    ARCHON_DOCKER: "true"
+    PORT: "3000"
+    # Claude through the subscription token in .env, never an API key.
+    CLAUDE_USE_GLOBAL_AUTH: "false"
+    DEFAULT_AI_ASSISTANT: claude
+    # Only this GitHub login can drive the factory.
+    GITHUB_ALLOWED_USERS: arnocho
+    # No anonymous telemetry.
+    ARCHON_TELEMETRY_DISABLED: "1"
+    DO_NOT_TRACK: "1"
+    # Fixed machine name for the bindings: the container's own hostname changes on every recreate.
+    ARCHON_TRIGGER_HOST: factory
+    # The Archon user runs act as, the same for the server and the CLI.
+    ARCHON_USER_ID: arnocho
+    # What the watcher reads on GitHub, and which label starts which workflow. It lives in the
+    # data volume; `scripts/factory sources` writes it.
+    ARCHON_WEBHOOK_SOURCES: /.archon/sources.json
+  volumes:
+    - archon_data:/.archon
+    - archon_user_home:/home/appuser
+  # The watcher writes a line every few seconds: keep at most 30 MB of logs per service.
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
 
 services:
   app:
-    # 0.18.0, released 2026-12-02. The digest is the multi-arch index, read from ghcr.io on 2026-12-09.
-    # Archon 0.18.0 plus Node 26 and npm, built from ./Dockerfile by `scripts/factory build`.
-    image: factory-archon:0.18.0-node26
-    pull_policy: never
-    restart: unless-stopped
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      ARCHON_DOCKER: "true"
-      PORT: "3000"
-      # Claude through the subscription token in .env, never an API key.
-      CLAUDE_USE_GLOBAL_AUTH: "false"
-      DEFAULT_AI_ASSISTANT: claude
-      # Only this GitHub login can drive the factory.
-      GITHUB_ALLOWED_USERS: arnocho
-      # No anonymous telemetry.
-      ARCHON_TELEMETRY_DISABLED: "1"
-      DO_NOT_TRACK: "1"
-      # Fixed machine name for the bindings: the container's own hostname changes on every recreate.
-      ARCHON_TRIGGER_HOST: factory
-      # The Archon user runs act as, the same for the server and the CLI.
-      ARCHON_USER_ID: arnocho
+    <<: *archon
     ports:
       - "127.0.0.1:3000:3000"
-    volumes:
-      - archon_data:/.archon
-      - archon_user_home:/home/appuser
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 15s
+
+  # Reads GitHub every 60 seconds, with no webhook and no public URL: a `factory` label added by
+  # the owner starts the issue, and runs that wait for CI or a review move on when it arrives.
+  # It is `archon workflow wake --watch`, which the pack calls the wake timer.
+  waker:
+    <<: *archon
+    user: appuser
+    working_dir: /app
+    entrypoint: ["bun", "--cwd", "packages/cli", "src/cli.ts", "workflow", "wake", "--watch", "--json"]
+    environment:
+      ARCHON_DOCKER: "true"
+      CLAUDE_USE_GLOBAL_AUTH: "false"
+      DEFAULT_AI_ASSISTANT: claude
+      GITHUB_ALLOWED_USERS: arnocho
+      ARCHON_TELEMETRY_DISABLED: "1"
+      DO_NOT_TRACK: "1"
+      ARCHON_TRIGGER_HOST: factory
+      ARCHON_USER_ID: arnocho
+      ARCHON_WEBHOOK_SOURCES: /.archon/sources.json
+      # The app's entrypoint sets this; the watcher skips that entrypoint. glibc build, Apple silicon.
+      CLAUDE_BIN_PATH: /app/node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64/claude
+    depends_on:
+      app:
+        condition: service_healthy
 
 volumes:
   archon_data:

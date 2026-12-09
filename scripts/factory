@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Control the local factory: one Colima VM named "factory", one Archon container inside it.
-# Usage: scripts/factory start | stop | status | logs | build | cli <archon args...>
+# Usage: scripts/factory start | stop | status | logs | build | sources | cli <archon args...>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -46,14 +46,32 @@ case "${1:-status}" in
     curl -fsS "http://127.0.0.1:$PORT/api/health" && echo || echo "unreachable"
     ;;
   logs)
-    dc logs -f --tail 100 app
+    dc logs -f --tail 100 app waker
+    ;;
+  sources)
+    # Write /.archon/sources.json, what the watcher reads on GitHub: the pack's `factory` label
+    # binding for palette-lab (only the owner's label counts), read every 60 seconds.
+    dc exec -T -u appuser app python3 - <<'EOF'
+import glob, json
+b = json.load(open(glob.glob("/.archon/bindings/arnocho/palette-lab/*-order-on-label-*.json")[0]))
+src = {"version": 1, "sources": [{
+    "sourceInstanceId": "github-palette-lab",
+    "module": "archon:github",
+    "observe": {"everySeconds": 60},
+    "config": {"version": 1, "host": "github.com", "bindings": [b]},
+}]}
+json.dump(src, open("/.archon/sources.json", "w"), indent=2)
+print("sources.json written: label 'factory' on arnocho/palette-lab")
+EOF
+    # The watcher loads its sources once, when it starts.
+    dc restart waker
     ;;
   cli)
     shift
     dc exec -u appuser app bun run cli "$@"
     ;;
   *)
-    echo "Usage: scripts/factory start | stop | status | logs | build | cli <archon args...>"
+    echo "Usage: scripts/factory start | stop | status | logs | build | sources | cli <archon args...>"
     exit 2
     ;;
 esac

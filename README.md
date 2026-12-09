@@ -11,6 +11,7 @@ Everything else runs locally.
 | Part | Where |
 |---|---|
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
+| GitHub watcher | a second container running `archon workflow wake --watch`: reads the repository every 60 seconds, no webhook, no public URL |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
 | Model | Claude Code, on a subscription token from `claude setup-token` |
@@ -25,6 +26,7 @@ The work happens in a separate repository: `palette-lab`, a small Next.js color 
 cp .env.example .env      # then fill in the tokens
 scripts/factory start     # starts the VM and Archon (builds the image the first time)
 scripts/factory build     # rebuilds the image from Dockerfile and restarts Archon
+scripts/factory sources   # rewrites what the watcher reads on GitHub, then restarts it
 scripts/factory status    # VM, container and console health
 scripts/factory logs
 scripts/factory stop
