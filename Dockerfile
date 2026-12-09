@@ -12,3 +12,9 @@ COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
  && node --version && npm --version
+
+# The factory's helpers: the GitHub watcher and the merge sync start next to the server
+# (see scripts/factory-entrypoint.sh and scripts/forge-sync.py).
+COPY scripts/forge-sync.py /usr/local/bin/factory-forge-sync
+COPY scripts/factory-entrypoint.sh /usr/local/bin/factory-entrypoint
+RUN chmod 0755 /usr/local/bin/factory-forge-sync /usr/local/bin/factory-entrypoint

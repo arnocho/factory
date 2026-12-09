@@ -11,7 +11,8 @@ Everything else runs locally.
 | Part | Where |
 |---|---|
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
-| GitHub watcher | a second container running `archon workflow wake --watch`: reads the repository every 60 seconds, no webhook, no public URL |
+| GitHub watcher | `archon workflow wake --watch`, started next to the server in the same container: reads the repository every 60 seconds, no webhook, no public URL |
+| Merge sync | `scripts/forge-sync.py`, in the same container: when a pull request is merged or closed directly on GitHub, it answers Archon's merge question so the ticket still ends the factory way |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
 | Model | Claude Code, on a subscription token from `claude setup-token` |

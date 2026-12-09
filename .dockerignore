@@ -1,3 +1,5 @@
-# The build needs only the Dockerfile: never send .env or anything else to the Docker daemon.
+# The build needs only the Dockerfile and the helpers: never send .env or anything else to the Docker daemon.
 *
 !Dockerfile
+!scripts/forge-sync.py
+!scripts/factory-entrypoint.sh

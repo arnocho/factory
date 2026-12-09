@@ -29,7 +29,7 @@ case "${1:-status}" in
     ;;
   build)
     build_image
-    dc up -d --force-recreate
+    dc up -d --force-recreate --remove-orphans
     ;;
   stop)
     if vm_running; then
@@ -46,7 +46,7 @@ case "${1:-status}" in
     curl -fsS "http://127.0.0.1:$PORT/api/health" && echo || echo "unreachable"
     ;;
   logs)
-    dc logs -f --tail 100 app waker
+    dc logs -f --tail 100 app
     ;;
   sources)
     # Write /.archon/sources.json, what the watcher reads on GitHub: the pack's `factory` label
@@ -63,8 +63,8 @@ src = {"version": 1, "sources": [{
 json.dump(src, open("/.archon/sources.json", "w"), indent=2)
 print("sources.json written: label 'factory' on arnocho/palette-lab")
 EOF
-    # The watcher loads its sources once, when it starts.
-    dc restart waker
+    # The watcher loads its sources once, when it starts: restart the container.
+    dc restart app
     ;;
   cli)
     shift
