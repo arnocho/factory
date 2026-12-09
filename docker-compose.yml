@@ -1,0 +1,39 @@
+# Archon, run from the official pre-built image.
+# Based on deploy/docker-compose.yml from github.com/coleam00/Archon at tag v0.18.0.
+# Changes from upstream: image pinned by digest, console published on 127.0.0.1 only,
+# non-secret settings here, secrets only in .env (never committed).
+
+services:
+  app:
+    # 0.18.0, released 2026-12-02. The digest is the multi-arch index, read from ghcr.io on 2026-12-09.
+    image: ghcr.io/coleam00/archon:0.18.0@sha256:98db0acbfe4c8b622dcc855d8ac02ff75c280883e31a7893c39da16183ae71fa
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ARCHON_DOCKER: "true"
+      PORT: "3000"
+      # Claude through the subscription token in .env, never an API key.
+      CLAUDE_USE_GLOBAL_AUTH: "false"
+      DEFAULT_AI_ASSISTANT: claude
+      # Only this GitHub login can drive the factory.
+      GITHUB_ALLOWED_USERS: arnocho
+      # No anonymous telemetry.
+      ARCHON_TELEMETRY_DISABLED: "1"
+      DO_NOT_TRACK: "1"
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - archon_data:/.archon
+      - archon_user_home:/home/appuser
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+volumes:
+  archon_data:
+  archon_user_home:

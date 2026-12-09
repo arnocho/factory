@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Control the local factory: one Colima VM named "factory", one Archon container inside it.
+# Usage: scripts/factory start | stop | status | logs | cli <archon args...>
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PROFILE="factory"
+# Talk to the factory VM only, whatever the active Docker context is.
+export DOCKER_HOST="unix://$HOME/.colima/$PROFILE/docker.sock"
+PORT=3000
+
+dc() { docker-compose --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" "$@"; }
+
+vm_running() { colima status "$PROFILE" >/dev/null 2>&1; }
+
+case "${1:-status}" in
+  start)
+    if ! vm_running; then
+      # No host folder is mounted into the VM: the agent sees only its Docker volumes.
+      colima start "$PROFILE" --cpus 4 --memory 6 --disk 30 \
+        --vm-type vz --mount-type virtiofs --mount none --activate=false
+    fi
+    dc up -d
+    ;;
+  stop)
+    if vm_running; then
+      dc stop || true
+      colima stop "$PROFILE"
+    fi
+    echo "Factory stopped."
+    ;;
+  status)
+    if ! vm_running; then echo "VM: stopped"; exit 0; fi
+    echo "VM: running"
+    dc ps
+    printf 'Console health: '
+    curl -fsS "http://127.0.0.1:$PORT/api/health" && echo || echo "unreachable"
+    ;;
+  logs)
+    dc logs -f --tail 100 app
+    ;;
+  cli)
+    shift
+    dc exec -u appuser app bun run cli "$@"
+    ;;
+  *)
+    echo "Usage: scripts/factory start | stop | status | logs | cli <archon args...>"
+    exit 2
+    ;;
+esac
