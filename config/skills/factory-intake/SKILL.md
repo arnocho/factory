@@ -26,13 +26,20 @@ chat becomes a precise GitHub issue, and the factory starts on that issue, never
    `bun --cwd /app/packages/cli src/cli.ts project list --json`.
    A project whose `repository_url` is on github.com has its repository at its `key` (owner/name).
    With one such project, use it; with several, ask which one in the same message as step 4.
-2. **Context.** Read just enough to ask good questions, read-only, in the project's `default_cwd`:
-   its README, its AGENTS.md, and the part of the app the request touches.
+2. **Context.** The folder at the project's `default_cwd` is not kept up to date: it can be many
+   merges behind, and a question asked from old code is one the owner already answered by merging.
+   Bring it to the newest code first, from that folder, with this one command:
+   `git fetch -q origin && git merge -q --ff-only "$(git symbolic-ref --short refs/remotes/origin/HEAD)"`.
+   When it fails, change nothing there and read the code as GitHub has it instead:
+   `git show origin/<branch>:<path>` for a file, `git grep -n <text> origin/<branch>` to search.
+   Then read just enough to ask good questions, read-only: the README, the AGENTS.md, and the part
+   of the app the request touches.
 3. **The bar.** Read `/opt/factory/policy/triage.md`. Its section "The bar" lists what a request
    must settle before it is built. It is the rule triage applies to the issue afterwards, so an
    issue that meets it is not questioned a second time.
 4. **Questions.** One message, at most five numbered questions, the ones that decide the most
-   first, only on what the request and the code do not settle. After each, `Proposé :` and the
+   first, only on what the request and the code do not settle: a limit, a default or a behaviour
+   the app already has is stated in the draft, never asked. After each, `Proposé :` and the
    answer you would pick, so that "ok" accepts it. End with: « Réponds dans ce fil en commençant
    par @factory. »
 5. **Draft.** When the answers meet the bar (one more short round at most), post the issue draft:
