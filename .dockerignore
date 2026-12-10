@@ -4,6 +4,7 @@
 !scripts/forge-sync.py
 !scripts/factory-entrypoint.sh
 !scripts/apply-policies.py
+!scripts/live.py
 !config/skills/**
 !config/policy/**
 !config/factory-run-config.yaml

@@ -13,6 +13,7 @@ Everything else runs locally.
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
 | GitHub watcher | `archon workflow wake --watch`, started next to the server in the same container: reads the repository every 60 seconds, no webhook, no public URL |
 | GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, announces in Slack every open question and every ticket that stopped, lost its run or waits for the usage limit, and carries the answers to triage's questions between the issue and Archon |
+| Live app | `scripts/live.py`, in a second container with no token: keeps the app of the project's default branch running at `http://127.0.0.1:3100` |
 | Request interview | `config/skills/factory-intake`, a skill of the chat agent: a request typed in Slack gets questions first, then becomes a precise issue on the owner's go |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
@@ -31,8 +32,9 @@ scripts/factory build     # rebuilds the image from Dockerfile and restarts Arch
 scripts/factory sources   # rewrites what the watcher reads on GitHub, then restarts it
 scripts/factory slack <channel> <member>   # finishes the Slack connection (see Slack)
 scripts/factory tracker   # posts each ticket's status and questions on its issue
-scripts/factory status    # VM, container and console health
-scripts/factory logs
+scripts/factory status    # VM, container, console and live app health
+scripts/factory logs      # Archon's; `logs live` for the live app
+scripts/factory live      # rebuilds the image and restarts the live app only
 scripts/factory stop
 scripts/factory autostart on|off|status   # brings the factory back at login and after a wake
 ```
@@ -52,6 +54,28 @@ code review, Sonnet for the rest. It ships in the image and is installed at ever
 start: change it, then run `scripts/factory build`. Archon runs at most two runs at once
 (`concurrency: runs: 2`) and its chat answers with Sonnet (`assistants: claude: model: sonnet`); both are
 in `/.archon/config.yaml`, which lives in the data volume only and is read when Archon starts.
+
+## The live app
+
+After a merge, the app at `http://127.0.0.1:3100` shows the change within two minutes, with nothing
+published online. `scripts/live.py` asks GitHub every minute which commit the default branch is at.
+When it changed, it installs and builds that commit in a new folder (`npm ci`, `npm run build`), and
+only once the build passed does it stop the running app and start the new one (`npm start` on `$PORT`).
+A commit that does not build or does not start leaves the running app as it was; `scripts/factory logs`
+shows a `live_build_failed` or `live_start_failed` line.
+
+The app is merged code, so it runs apart from Archon: a second container, with no token, none of
+Archon's volumes, another network, and limits on memory, processors and processes. The project's
+commands (git, npm, the app) run there as an unprivileged user, each build with a home of its own, so
+a commit cannot change what the next one is built from. It reads the repository without credentials,
+so it follows a public repository only. `FACTORY_LIVE_REPO` in `docker-compose.yml` names it; empty
+turns it off.
+
+What it can still do: use the network, and reach whatever listens on the laptop's own loopback through
+the VM's gateway, Archon's console included. That holds for every container of this VM, the agents'
+too, and Archon's API asks for no login.
+
+Its tests run it for real against a local repository: `python3 -I tests/test_live.py scripts/live.py`.
 
 ## Slack
 

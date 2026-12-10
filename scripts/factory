@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Control the local factory: one Colima VM named "factory", one Archon container inside it.
-# Usage: scripts/factory start | stop | status | logs | build | autostart on|off|status | sources | slack <channel> <member> | tracker | cli <archon args...>
+# Usage: scripts/factory start | stop | status | logs [live] | build | live | autostart on|off|status | sources | slack <channel> <member> | tracker | cli <archon args...>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,6 +8,8 @@ PROFILE="factory"
 # Talk to the factory VM only, whatever the active Docker context is.
 export DOCKER_HOST="unix://$HOME/.colima/$PROFILE/docker.sock"
 PORT=3000
+# The project's app, kept at its default branch's commit by scripts/live.py (see docker-compose.yml).
+LIVE_PORT=3100
 IMAGE="factory-archon:0.18.0-node26"
 # How the VM is started, here and by the autostart. No host folder is mounted into it: the
 # agent sees only its Docker volumes. Colima does not keep `--mount none` in the profile it
@@ -88,6 +90,12 @@ case "${1:-status}" in
     rm -f "$STOPPED"
     build_image
     dc up -d --force-recreate --remove-orphans
+    ;;
+  live)
+    # Rebuild the image and restart the live app only (see docker-compose.yml). Archon's
+    # container is left as it is, so no run is touched; it takes the new image at the next build.
+    build_image
+    dc up -d --no-deps --force-recreate live
     ;;
   stop)
     if vm_running; then
@@ -181,9 +189,11 @@ EOF
     dc ps
     printf 'Console health: '
     curl -fsS "http://127.0.0.1:$PORT/api/health" && echo || echo "unreachable"
+    printf 'Live app (http://127.0.0.1:%s): ' "$LIVE_PORT"
+    curl -sS -m 5 -o /dev/null "http://127.0.0.1:$LIVE_PORT/" 2>/dev/null && echo "answers" || echo "not answering"
     ;;
   logs)
-    dc logs -f --tail 100 app
+    dc logs -f --tail 100 "${2:-app}"
     ;;
   sources)
     # Write /.archon/sources.json, what the watcher reads on GitHub: the pack's `factory` label
@@ -294,7 +304,7 @@ EOF
     dc exec -u appuser app bun run cli "$@"
     ;;
   *)
-    echo "Usage: scripts/factory start | stop | status | logs | build | autostart on|off|status | sources | slack <channel> <member> | tracker | cli <archon args...>"
+    echo "Usage: scripts/factory start | stop | status | logs [live] | build | live | autostart on|off|status | sources | slack <channel> <member> | tracker | cli <archon args...>"
     exit 2
     ;;
 esac

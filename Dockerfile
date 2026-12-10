@@ -18,7 +18,14 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 COPY scripts/forge-sync.py /usr/local/bin/factory-forge-sync
 COPY scripts/factory-entrypoint.sh /usr/local/bin/factory-entrypoint
 COPY scripts/apply-policies.py /usr/local/bin/factory-apply-policies
-RUN chmod 0755 /usr/local/bin/factory-forge-sync /usr/local/bin/factory-entrypoint /usr/local/bin/factory-apply-policies
+COPY scripts/live.py /usr/local/bin/factory-live
+RUN chmod 0755 /usr/local/bin/factory-forge-sync /usr/local/bin/factory-entrypoint /usr/local/bin/factory-apply-policies \
+    /usr/local/bin/factory-live
+# The live app (scripts/live.py) runs in a second container made from this image, see
+# docker-compose.yml. The project's commands run there as this user, which owns nothing; its
+# number is fixed so that a rebuilt image still fits the volume.
+RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin live \
+ && install -d -o root -g root -m 0755 /var/lib/factory-live
 # The factory's own chat skills (the request interview); the entrypoint installs them into
 # Claude's home, which is a volume, at every start.
 COPY config/skills /opt/factory/skills

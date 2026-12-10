@@ -65,6 +65,49 @@ services:
       retries: 3
       start_period: 15s
 
+  # The project's app, kept running at its default branch's commit: a merge shows at
+  # http://127.0.0.1:3100 within two minutes (scripts/live.py). It is merged code, so it runs
+  # apart from Archon: a container of its own, with no token (no env_file), none of Archon's
+  # volumes and another network. The program is root there only to run the project's commands
+  # as the user `live` and to stop what they leave; it keeps the few rights that takes.
+  # It can still use the network, and through the VM's gateway whatever listens on the laptop's
+  # own loopback, Archon's console included: every container of this VM can.
+  live:
+    image: factory-archon:0.18.0-node26
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    user: root
+    entrypoint: ["python3", "/usr/local/bin/factory-live"]
+    environment:
+      # A public repository; empty turns the live app off.
+      FACTORY_LIVE_REPO: arnocho/palette-lab
+      FACTORY_LIVE_PORT: "3100"
+    ports:
+      - "127.0.0.1:3100:3100"
+    networks:
+      - live
+    volumes:
+      - live_data:/var/lib/factory-live
+    cap_drop:
+      - ALL
+    cap_add: [SETUID, SETGID, KILL, CHOWN, DAC_OVERRIDE, FOWNER]
+    security_opt:
+      - no-new-privileges:true
+    # A build or an app that runs away must not take the VM from Archon.
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 512
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+
 volumes:
   archon_data:
   archon_user_home:
+  live_data:
+
+networks:
+  live:
