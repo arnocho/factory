@@ -4,6 +4,7 @@ import importlib.util, json, os, sys, tempfile
 spec = importlib.util.spec_from_file_location("ap", sys.argv[1]); ap = importlib.util.module_from_spec(spec); spec.loader.exec_module(ap)
 PACK = "dynamous-community/archon-software-factory"
 LAND, TRIAGE, COMMON = "/opt/factory/policy/land.md", "/opt/factory/policy/triage.md", "/opt/factory/policy/common.md"
+REVIEW, TESTS, PRODUCT = "/opt/factory/policy/review.md", "/opt/factory/policy/tests.md", "/opt/factory/policy/product.md"
 FAILED = []
 
 
@@ -52,6 +53,7 @@ def bindings():
         "split": (f"{PACK}:split", None),
         "check": (f"{PACK}:stage-check", {}),
         "check-own-review": (f"{PACK}:stage-check", {"review_policy": "/mine/review.md"}),
+        "check-earlier-file": (f"{PACK}:stage-check", {"review_policy": COMMON, "test_policy": COMMON, "product_policy": COMMON}),
         "host": (f"{PACK}:stage-host", {"next": "host"}),
         "close": (f"{PACK}:close", {}),
         "link": (f"{PACK}:link", {}),
@@ -71,17 +73,19 @@ check("triage as before", inputs_of(folder, "triage"), {"triage_policy": TRIAGE}
 check("build gets the common policy and keeps its input", inputs_of(folder, "build"), {"next": "land", "build_policy": COMMON})
 check("plan gets the common policy", inputs_of(folder, "plan"), {"plan_policy": COMMON})
 check("split gets the common policy", inputs_of(folder, "split"), {"split_policy": COMMON})
-check("the check stage gets it for review, tests and product", inputs_of(folder, "check"),
-      {"review_policy": COMMON, "test_policy": COMMON, "product_policy": COMMON})
+check("the check stage gets the review, test and product policies", inputs_of(folder, "check"),
+      {"review_policy": REVIEW, "test_policy": TESTS, "product_policy": PRODUCT})
+check("a binding that held another of the factory's files follows the table", inputs_of(folder, "check-earlier-file"),
+      {"review_policy": REVIEW, "test_policy": TESTS, "product_policy": PRODUCT})
 check("a review policy chosen by hand stays, the others are filled", inputs_of(folder, "check-own-review"),
-      {"review_policy": "/mine/review.md", "test_policy": COMMON, "product_policy": COMMON})
+      {"review_policy": "/mine/review.md", "test_policy": TESTS, "product_policy": PRODUCT})
 check("the host round gets the common policy", inputs_of(folder, "host"), {"next": "host", "host_policy": COMMON})
 check("a stage with no rule is untouched", (inputs_of(folder, "close"), inputs_of(folder, "link")), ({}, {}))
 check("no stage gets the land gate's switch but the gate",
       [n for n in bindings() if "land_gate" in (inputs_of(folder, n) or {})], ["gate", "gate-no-inputs", "own-policy"])
 check("a document chosen by hand stays, the switch is the factory's",
       inputs_of(folder, "own-policy"), {"land_policy": "/mine.md", "land_gate": "policy"})
-check("files changed", sorted(changed), ["build.json", "check-own-review.json", "check.json", "gate-no-inputs.json", "gate.json",
+check("files changed", sorted(changed), ["build.json", "check-earlier-file.json", "check-own-review.json", "check.json", "gate-no-inputs.json", "gate.json",
                                          "host.json", "land.json", "landed.json", "own-policy.json", "plan.json", "split.json", "triage.json"])
 check("nothing skipped", skipped, [])
 check("a second pass changes nothing", ap.apply(folder), ([], []))
@@ -137,7 +141,25 @@ check("every named file exists in config/policy",
 switch("policy")
 inspect = folder_with({"inspect": (f"{PACK}:inspect", {})})
 ap.apply(inspect)
-check("inspect gets the common policy for review and tests", inputs_of(inspect, "inspect"), {"review_policy": COMMON, "test_policy": COMMON})
+check("inspect gets the review and test policies", inputs_of(inspect, "inspect"), {"review_policy": REVIEW, "test_policy": TESTS})
+moved = folder_with({
+    "inspect-earlier": (f"{PACK}:inspect", {"review_policy": COMMON, "test_policy": COMMON}),
+    "inspect-own-tests": (f"{PACK}:inspect", {"test_policy": "/mine/tests.md"}),
+    "check-own-product": (f"{PACK}:stage-check", {"product_policy": "/mine/product.md"}),
+    "neighbour": (f"{PACK}:stage-check", {"review_policy": "/opt/factory/policy-old/x.md"}),
+    "dropped": (f"{PACK}:plan", {"plan_policy": COMMON, "review_policy": COMMON, "other_policy": "/mine/other.md", "next": "x"}),
+    "not-a-stage": (f"{PACK}:close", {"review_policy": COMMON, "kept": "y"}),
+})
+ap.apply(moved)
+check("inspect that held the common file follows the table", inputs_of(moved, "inspect-earlier"), {"review_policy": REVIEW, "test_policy": TESTS})
+check("a test policy chosen by hand on inspect stays", inputs_of(moved, "inspect-own-tests"), {"review_policy": REVIEW, "test_policy": "/mine/tests.md"})
+check("a product policy chosen by hand stays", inputs_of(moved, "check-own-product"),
+      {"review_policy": REVIEW, "test_policy": TESTS, "product_policy": "/mine/product.md"})
+check("a path in a neighbouring folder is one chosen by hand", inputs_of(moved, "neighbour"),
+      {"review_policy": "/opt/factory/policy-old/x.md", "test_policy": TESTS, "product_policy": PRODUCT})
+check("a factory file the table no longer names for a stage is taken away", inputs_of(moved, "dropped"),
+      {"plan_policy": COMMON, "other_policy": "/mine/other.md", "next": "x"})
+check("also on a stage the table does not know", inputs_of(moved, "not-a-stage"), {"kept": "y"})
 
 # 6. main(): with every policy file there, documents and switch are written and it exits 0. With one
 #    missing, the documents are held back, the switch is still written, and it exits 1.

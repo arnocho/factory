@@ -14,7 +14,8 @@ Archon takes a setting from the project's repository (`.archon/packs/<pack>.yaml
 a start supplies, and the inputs win. So this script writes the factory's rules into the inputs of
 every binding that starts one of those stages, for every project registered here.
 
-- A document (a policy file): a binding that already names another document keeps it.
+- A document (a policy file): a binding that names a document chosen by hand, outside the factory's
+  policy folder, keeps it. One that names a file of the factory's follows the table below.
 - A switch (`land_gate`): the factory's value replaces what the binding holds, so a change of the
   switch reaches every binding at the next start, in both directions.
 
@@ -42,17 +43,17 @@ DOCUMENTS = {
     "landgate": {"land_policy": f"{POLICY_DIR}/land.md"},
     "land": {"land_policy": f"{POLICY_DIR}/land.md"},
     "landed": {"land_policy": f"{POLICY_DIR}/land.md"},
-    # The stages with no policy of their own here get the common one, so that each of them has a
-    # policy file in config/policy/ and finds the factory's rulings (rulings.md) beside it. The
-    # stage-* workflows hand each setting on to the stage they include (build; review, the test
-    # check, the product review; the host round).
+    # The stages with no policy of their own here (plan, split, build, the host round) get the
+    # common one, so that each of them has a policy file in config/policy/ and finds the factory's
+    # rulings (rulings.md) beside it. The stage-* workflows hand each setting on to the stage they
+    # include (build; review, the test check, the product review; the host round).
     "plan": {"plan_policy": f"{POLICY_DIR}/common.md"},
     "split": {"split_policy": f"{POLICY_DIR}/common.md"},
     "stage-build": {"build_policy": f"{POLICY_DIR}/common.md"},
-    "stage-check": {"review_policy": f"{POLICY_DIR}/common.md", "test_policy": f"{POLICY_DIR}/common.md",
-                    "product_policy": f"{POLICY_DIR}/common.md"},
+    "stage-check": {"review_policy": f"{POLICY_DIR}/review.md", "test_policy": f"{POLICY_DIR}/tests.md",
+                    "product_policy": f"{POLICY_DIR}/product.md"},
     "stage-host": {"host_policy": f"{POLICY_DIR}/common.md"},
-    "inspect": {"review_policy": f"{POLICY_DIR}/common.md", "test_policy": f"{POLICY_DIR}/common.md"},
+    "inspect": {"review_policy": f"{POLICY_DIR}/review.md", "test_policy": f"{POLICY_DIR}/tests.md"},
 }
 # The answers already given, which a stage looks for beside the policy it was given.
 RULINGS = f"{POLICY_DIR}/rulings.md"
@@ -81,8 +82,15 @@ def apply_one(path, switched, documents):
         raise TypeError("its inputs are not an object")
     after = dict(before)
     if documents:
-        for name, value in DOCUMENTS.get(stage, {}).items():
-            if not after.get(name):  # one chosen by hand stays
+        wanted = DOCUMENTS.get(stage, {})
+        # A file of the factory's that the table no longer names for this stage is taken away.
+        for name in [n for n, v in after.items()
+                     if n.endswith("_policy") and str(v).startswith(POLICY_DIR + "/") and n not in wanted]:
+            del after[name]
+        for name, value in wanted.items():
+            # One chosen by hand stays. One of the factory's own (under POLICY_DIR) follows the
+            # table above, so that giving a stage another of the factory's files reaches its bindings.
+            if not after.get(name) or str(after[name]).startswith(POLICY_DIR + "/"):
                 after[name] = value
     after.update(switched.get(stage, {}))
     if after == before:

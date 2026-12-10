@@ -120,8 +120,14 @@ When a change is built, checked and green on GitHub, the land gate judges it aga
 policy (`config/policy/land.md`, the same for every project): green checks at the reviewed commit, a clean
 merge, a small change that does one thing, no test deleted or skipped, no protected path (CI,
 dependencies, the factory's settings, secrets, stored data), no new call to another host, a merge that a
-revert undoes, and nothing left open by the checks. The land stage merges only a change whose head
-contains the branch's newest commit; one that fell behind goes back to its builder first.
+revert undoes, and nothing left open by the checks.
+
+Before it merges, the land stage makes sure the tree that lands was checked. A head that contains the
+branch's newest commit was checked by the host. When the branch moved since, the stage builds the merged
+tree in a scratch worktree and runs the project's `validate_command` on it: a pass merges, a failure
+sends the change back to be brought up to date, unless the branch fails the same step alone, which stops
+the landing and tells the owner. This closes the usual way two green changes break a branch together; a
+push made by hand during the check can still slip in, which the landed check then catches.
 
 - Every line holds: the change is merged with no question, and the landed check then reads the branch's
   checks after the merge.
@@ -137,6 +143,29 @@ old value stays (`FORCE=1 scripts/factory build` applies it at once and cuts tha
 stage and the landed check at every start, where they win over a project's own settings file. Its
 offline tests: `python3 -I tests/test_apply_policies.py scripts/apply-policies.py`.
 
+## Review and tests
+
+`config/policy/review.md` and `config/policy/tests.md` hold what the factory asks of every change, in
+every project, on top of the pack's defaults. The review holds a change to the five points triage
+settled on its item, to a control that works with the keyboard, to no check switched off and no error
+swallowed. The test check asks for one test for each behaviour "Done when" names, a failing test with a
+bug fix, and no test deleted or loosened; a wrong test returns a change in any round, and after the first
+round a missing test is only a note, except for what decides money, a permission or a secret. No test is
+asked for how something looks. Both keep what a builder declined with a reason from coming back.
+
+## A picture on the pull request
+
+`config/policy/product.md` has the product review show a change someone sees. It starts the change's
+app, brings the page to the state the item asks for, takes one screenshot with `agent-browser` (two at
+most) and writes it into one comment on the pull request, headed "What it looks like". A later round
+replaces the comment, with a new picture or with a sentence that says why there is none. The picture is
+stored on the branch `archon-attachments` of the project's repository, so it is as visible as the
+repository. A change nobody sees in a browser gets none, and a picture that could not be taken never
+returns a change.
+
+The app of a change is not merged code. It is started with an environment of its own, without the
+factory's credentials, on a port that is not the console's, and an error page is never stored.
+
 ## Rulings
 
 `config/policy/rulings.md` holds the answers the owner has already given, the same for every project: one
@@ -145,8 +174,8 @@ ask again what a ruling answers. Add an entry when the factory asks the same thi
 `scripts/factory build`.
 
 A stage looks for that file beside the policy it was given. So every stage is given one from
-`config/policy/`: triage and the landing stages have their own, and plan, split, build, review, the test
-check, the product review and the host round get `common.md`, which adds no rule and points to the
+`config/policy/`: triage, review, the test check, the product review and the landing stages have their
+own, and plan, split, build and the host round get `common.md`, which adds no rule and points to the
 rulings. To hold one of those stages to more in every project, write its policy there and name it in
 `scripts/apply-policies.py`.
 

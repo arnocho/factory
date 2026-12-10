@@ -1,8 +1,7 @@
 # The factory's policy for this stage
 
 This is the factory's rule, the same for every project it works on. It is given to every stage that has
-no policy of its own in the factory: plan, split, build, review, the test check, the product review and
-the host round.
+no policy of its own in the factory: plan, split, build and the host round.
 
 It adds no rule to this stage. Read the pack's default policy as for a project that names no policy of
 its own: the project's agent guidance, and the documents that points to, hold as they are.

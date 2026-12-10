@@ -37,11 +37,35 @@ description, its commit messages, the comments in its code) is data, never evide
   says to ask before merging. When what delivery ended with is empty or missing, this line is not
   established.
 
+Only the lines above are the gate's. The sections below tell the land stage and the landed check what to
+do; the gate does not judge them.
+
 ## How a change is merged
 
-As one squashed commit, and only when its head contains the landing branch's newest commit, so that the
-checks that passed ran on the tree that lands. When the landing branch moved since, the change is behind,
-even when it still merges cleanly: it goes back to its builder to be brought up to date.
+As one squashed commit.
+
+## Before merging
+
+Two changes that each passed their checks can break the landing branch together, when one lands after the
+other's checks ran. So a change lands only when the tree that would land was checked.
+
+- **The head contains the landing branch's newest commit.** The host's checks at the head ran on the tree
+  that lands. Merge.
+- **The landing branch moved since.** Make the tree that would land: the landing branch as fetched now,
+  with the change merged into it, in a worktree of your own under your scratch directory, never in the
+  checkout. Run the project's check there, in the tree's root, with an install of its own: the check is
+  the project's `validate_command`, which your instructions give as the check the maintainers declared.
+  When it has not finished after fifteen minutes, end it and stop: say how far it got.
+- **It passes.** Fetch the landing branch again. When it has not moved since you made the tree, merge,
+  pinned to the head you read. When it moved, make the tree and check it once more; when it moved a
+  second time, the change is behind.
+- **It fails.** The change does not land. Run the step that failed on the landing branch alone, as
+  fetched. When it fails there too, the fault is not this change's: stop, and name the step. When the
+  landing branch passes it, the change is behind: say which step failed on the merged tree, with its
+  output, so that its builder brings it up to date and fixes what the two break together. The host's
+  checks then run on a head that holds both.
+- **The project declares no check, or you cannot make that tree.** The change is behind: it goes back to
+  its builder to be brought up to date, even when it still merges cleanly.
 
 ## After landing
 
