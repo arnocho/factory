@@ -6,3 +6,4 @@
 !scripts/apply-policies.py
 !config/skills/**
 !config/policy/**
+!config/factory-run-config.yaml

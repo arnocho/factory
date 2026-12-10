@@ -8,14 +8,16 @@ nothing to Slack for them (chat notices cover paused runs only), and GitHub does
 owner of comments posted with their own account. This loop fills those gaps.
 
 Announce. Each open question is announced once in the factory's Slack channel, with its text and
-where to answer.
+where to answer. So is everything else that waits for the owner and that Archon tells nobody
+about: a ticket that stopped on a failure or halfway, a run that lost its process after a restart,
+a wait for the Claude usage limit, a stage that could not start.
 
 Merges. When the owner merges or closes the pull request on GitHub instead of answering the merge
 question in Archon, this loop answers for them:
 
 - merged on GitHub: `land`. The land stage finds the change already merged and ends `landed`,
   so the steps after a merge run as usual (landed check, discoveries, closing the item).
-- closed on GitHub without a merge: `drop`, and the item ends.
+- closed on GitHub without a merge, and still closed two minutes later: `drop`, and the item ends.
 - still open: nothing; the question keeps waiting.
 
 When the answer settles the question but Archon starts no land stage (it hands the stage the
@@ -25,9 +27,10 @@ fresh land stage on the item itself, with the question's inputs.
 Clarifying questions. Triage asks the owner questions when an issue is too vague (see the
 factory's triage rule, config/policy/triage.md). This loop carries the answers both ways:
 
-- issue to Archon: the owner's comments on the issue since the question opened answer it. A reply
-  that starts with one of the question's options (build, split, reshape, drop) chooses it; any
-  other reply is an answer in the owner's own words, which starts triage again with it.
+- issue to Archon: the owner's comments placed after the question on the issue answer it. A reply
+  whose first line is one of the question's options and nothing else (build, split, reshape, drop)
+  chooses it; any other reply is an answer in the owner's own words, which starts triage again
+  with it and with the questions it replies to. Each comment is sent once.
 - Archon to issue: an answer given in Slack or in the console is copied onto the issue, so the
   issue keeps the whole conversation.
 
@@ -54,7 +57,7 @@ TRIAGE_OPTIONS = ("build", "split", "reshape", "drop")
 # The reserved option of an ask: an answer in the owner's own words, which needs text.
 OWN_WORDS = "other"
 LAND = "dynamous-community/archon-software-factory:land"
-LAND_INPUTS = ("item", "change", "land_on")
+LAND_INPUTS = ("item", "change", "land_on", "noticed")
 # The models of each role (see config/factory-run-config.yaml), copied into the data volume.
 RUN_CONFIG = "/.archon/factory-run-config.yaml"
 ARCHON_CONFIG = "/.archon/config.yaml"
@@ -68,9 +71,43 @@ OWNER = (os.environ.get("GITHUB_ALLOWED_USERS") or "").split(",")[0].strip()
 FROM_ISSUE = "github-issue"
 OWN_NAMES = {"forge-sync", FROM_ISSUE}
 ANSWER_MARKER = "<!-- factory-answer: {ref} -->"
+ASK_MARKER = "<!-- archon-item-ask: {id} -->"
+# What the item tracker and this loop put in their own comments. They post with the owner's
+# token, so the author alone does not tell them from the owner's replies.
+FACTORY_MARKERS = ("<!-- archon-item-", "<!-- factory-answer:", "<!-- software-factory:")
+# How long the tracker may take to post a question on its issue before this loop concludes
+# that the tracker is off.
+TRACKER_GRACE_SECONDS = 180
+# The pack's last stages: a ticket that rests after one of them, with nothing failed, has ended.
+LAST_STAGES = (":close", ":discoveries", ":landed")
+QUIET_OUTCOMES = (None, "none", "reshape", "dropped")
+# A pull request closed and reopened at once (to run its checks again) is not a refusal.
+CLOSED_GRACE_SECONDS = 120
 VIA = {"slack": "Slack", "api": "the Archon console", "web": "the Archon console",
-       "manage_run": "the chat", "cli": "the command line"}
+       "manage_run": "the chat", "attention_tool": "the chat", "cli": "the command line"}
 SLACK_TEXT_LIMIT = 2500
+# The heading the pack's triage puts before its open questions in an ask's context.
+QUESTIONS_HEADING = "What has to be decided before it can be planned:"
+ANSWER_TEXT_LIMIT = 6000
+# What the buttons Archon recommends on a triage question do, for the owner who wants it built.
+RECOMMENDED = {
+    "reshape": "nothing is built and the issue stays open, waiting for you to rewrite it",
+    "drop": "nothing is built and the item ends",
+}
+# What else waits for the owner without anyone being told, and how the announcement names it.
+# A paused run (`attention` with a run, `awaiting_response`) is left out: Archon's own chat
+# notices cover those.
+TROUBLES = {
+    "stopped": "stopped, and nothing follows",
+    "owner_lost": "lost the process that was running it",
+    "usage_limit": "is waiting for the Claude usage limit",
+    "refused_start": "could not start its next stage",
+    "preparation_lost": "lost the start of its next stage",
+    "unreadable_start": "has a queued start Archon cannot read",
+    "unreadable": "has a run Archon cannot read",
+    "overdue_wait": "has waited past its deadline",
+    "no_waker": "has work waiting and nothing to wake it",
+}
 
 
 def log(**fields):
@@ -85,9 +122,23 @@ def run_json(args):
     return json.loads(done.stdout)
 
 
-def open_asks():
-    attention = run_json(CLI + ["workflow", "attention", "--all", "--json"])
-    return [item for item in attention.get("items", []) if item.get("ref", "").startswith("ask:")]
+def attention_items():
+    """Everything that waits for someone, in every project."""
+    return run_json(CLI + ["workflow", "attention", "--all", "--json"]).get("items", [])
+
+
+def is_quiet_end(item):
+    """A ticket that rests after one of the pack's last stages with nothing failed: the owner
+    chose `reshape` or `drop`, or it landed and nothing was noticed. It is an end, not a trouble."""
+    stopped = item.get("stoppedIn") or {}
+    return (item.get("kind") == "stopped" and not item.get("failed")
+            and stopped.get("workflow", "").endswith(LAST_STAGES)
+            and stopped.get("outcome") in QUIET_OUTCOMES)
+
+
+def is_ask(item):
+    """A question a finished stage left on its ticket."""
+    return item.get("ref", "").startswith("ask:")
 
 
 def asked_in(question, workflows):
@@ -109,31 +160,51 @@ def project_path(key):
 
 
 def answer(question, option, text, who="forge-sync"):
-    """Answer an ask: with `option`, choose it; without, answer in the owner's own words."""
+    """Answer an ask: with `option`, choose it; without, answer in the owner's own words.
+
+    Returns Archon's reply when the answer is recorded, else None. The reply says what the answer
+    started: `notStarted` lists a next stage Archon refused to start, `nothingStarted` is set when
+    no stage follows. The text goes as `--text=...`: a text that starts with "-" is refused as a
+    separate argument."""
     cwd = project_path(question["project"]["key"])
     done = subprocess.run(
         CLI + ["workflow", "answer", "--ref", question["ref"], "--choose", option or OWN_WORDS,
-               "--text", text, "--as", who, "--cwd", cwd],
+               f"--text={text}", "--as", who, "--cwd", cwd, "--json"],
         capture_output=True, text=True, timeout=180,
     )
-    log(event="answered" if done.returncode == 0 else "answer_failed", ref=question["ref"],
+    try:  # with --json the reply is one indented JSON document, alone on stdout
+        reply = json.loads(done.stdout)
+    except ValueError:
+        reply = {}
+    if not isinstance(reply, dict):
+        reply = {}
+    recorded = done.returncode == 0
+    log(event="answered" if recorded else "answer_failed", ref=question["ref"],
         item=question["item"]["key"], option=option or OWN_WORDS,
+        next_stage=("refused" if reply.get("notStarted") else "none" if reply.get("nothingStarted") else "started")
+        if recorded else None,
         detail=(done.stdout or done.stderr).strip()[-300:])
-    return done.returncode == 0
+    return (reply or {"ok": True}) if recorded else None
 
 
 # Merges ---------------------------------------------------------------------------------------
 
 def asking_inputs(question):
-    """The inputs of the run that asked. A run a binding started keeps them in inputs_values;
-    a run started by hand, in inputs."""
+    """The inputs of the run that asked, with what it noticed. A run a binding started keeps its
+    inputs in inputs_values; a run started by hand, in inputs. Its result, which the pack hands
+    to the land stage as `noticed`, is in asks_result."""
     run = run_json(CLI + ["workflow", "get", question["askedIn"]["runId"], "--json"])
     metadata = run.get("metadata") or {}
     for key in ("inputs_values", "inputs"):
         inputs = metadata.get(key) or {}
         change = inputs.get("change")
         if isinstance(change, str) and PULL_REQUEST.match(change.strip()):
-            return inputs
+            try:
+                result = json.loads(metadata.get("asks_result") or "{}")
+            except (TypeError, ValueError):
+                result = {}
+            noticed = result.get("noticed") if isinstance(result, dict) else None
+            return {**inputs, "noticed": json.dumps(noticed if isinstance(noticed, list) else [])}
     return None
 
 
@@ -141,8 +212,9 @@ def land_started_since(question, since):
     cwd = project_path(question["project"]["key"])
     runs = run_json(CLI + ["workflow", "runs", "--item", question["item"]["key"], "--cwd", cwd, "--json"])
     started = any(r.get("workflow") == LAND and (r.get("startedAt") or "") >= since for r in runs.get("runs", []))
-    # A start held back by the two-run limit waits in the queue: it counts as started.
-    return started or LAND in json.dumps(runs.get("queued") or [])
+    # A start that waits (for the two-run limit, or for its host's next pass) counts as started.
+    waiting = (runs.get("queued") or []) + (runs.get("held") or [])
+    return started or any(isinstance(w, dict) and w.get("workflow") == LAND for w in waiting)
 
 
 def start_land(question, inputs, text):
@@ -160,11 +232,22 @@ def start_land(question, inputs, text):
         done = subprocess.run(args, capture_output=True, text=True, timeout=180)
     log(event="land_started" if done.returncode == 0 else "land_start_failed", item=question["item"]["key"],
         detail=(done.stdout or done.stderr).strip()[-300:])
+    return done.returncode == 0
 
 
-def sync_merge(question, tried):
+def seconds_since(moment):
+    """Seconds since a GitHub timestamp; 0 when it does not read, so nothing is acted on yet."""
+    try:
+        then = datetime.fromisoformat((moment or "").replace("Z", "+00:00"))
+    except ValueError:
+        return 0
+    return (datetime.now(timezone.utc) - then).total_seconds()
+
+
+def sync_merge(question, state):
     """Answer the merge question from what happened to its pull request. True when answered."""
     ref = question["ref"]
+    tried = state["tried"]
     if time.time() - tried.get(ref, 0) < RETRY_SECONDS:
         return False
     inputs = asking_inputs(question)
@@ -178,14 +261,27 @@ def sync_merge(question, tried):
         text = (f"Merged on GitHub by {who} at {pr['mergedAt']}, outside the Archon console. "
                 f"The change is already on its landing branch: record it as landed.")
         since = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-        if answer(question, "land", text):
-            time.sleep(15)
-            if not land_started_since(question, since):
-                start_land(question, inputs, text)
-            return True
-    elif pr["state"] == "CLOSED":
+        reply = answer(question, "land", text)
+        if reply is None:
+            return False
+        try:
+            if not (reply.get("notStarted") or reply.get("nothingStarted")):
+                time.sleep(15)
+            followed = True
+            if reply.get("notStarted") or reply.get("nothingStarted") or not land_started_since(question, since):
+                followed = start_land(question, inputs, text)
+        except Exception as error:
+            log(event="land_check_failed", item=question["item"]["key"], error=str(error)[-300:])
+            followed = False
+        if not followed:  # the question is answered and gone: say that no land stage followed
+            tell(state, f"noland:{ref}",
+                 f"*{subject(question)}: merged on GitHub, but no land stage could be started in Archon*\n\n"
+                 f"The steps after a merge did not run. See it in Archon: {console_of(question)}")
+        return True
+    elif pr["state"] == "CLOSED" and seconds_since(pr.get("closedAt")) >= CLOSED_GRACE_SECONDS:
         tried[ref] = time.time()
-        return answer(question, "drop", f"Pull request #{number} was closed on GitHub without a merge at {pr['closedAt']}.")
+        return answer(question, "drop",
+                      f"Pull request #{number} was closed on GitHub without a merge at {pr['closedAt']}.") is not None
     return False
 
 
@@ -194,45 +290,103 @@ def sync_merge(question, tried):
 def issue_comments(repo, number):
     done = subprocess.run(
         ["gh", "api", f"repos/{repo}/issues/{number}/comments", "--paginate",
-         "--jq", ".[] | {created_at, body, login: .user.login}"],
+         "--jq", ".[] | {id, created_at, body, login: .user.login}"],
         capture_output=True, text=True, timeout=120,
     )
     if done.returncode != 0:
         raise RuntimeError(f"comments of {repo}#{number}: {done.stderr.strip()[-300:]}")
-    return [json.loads(line) for line in done.stdout.splitlines() if line.strip()]
+    return [json.loads(line) for line in done.stdout.split("\n") if line.strip()]
 
 
-def owner_replies(comments, since):
-    """The owner's own comments after `since`. Comments with an HTML marker are the tracker's or
-    this loop's (they post with the owner's token too), never a reply."""
-    return [c for c in comments
-            if c["login"] == OWNER and c["created_at"][:19] > since[:19] and "<!--" not in c["body"]]
+def is_factory_comment(comment):
+    return any(marker in comment["body"] for marker in FACTORY_MARKERS)
+
+
+def owner_replies(comments, question, consumed):
+    """The owner's own comments that reply to this question and were not sent yet.
+
+    A reply comes after the comment in which the tracker posted this question: the order of the
+    comments on the issue decides, so the clock of this machine plays no part, and a comment
+    written before the question (an old "ok", a note left while nothing was asked) never answers
+    it. The tracker posts a question some seconds after it opens: until then there is no reply.
+    Only when no such comment came after three minutes (tracker off) is a reply a comment newer
+    than the question."""
+    marker = ASK_MARKER.format(id=question["ref"].split(":", 1)[-1])
+    posted = next((i for i, c in enumerate(comments) if c["login"] == OWNER and marker in c["body"]), None)
+    if posted is not None:
+        after = comments[posted + 1:]
+    elif seconds_since(question.get("pausedAt")) < TRACKER_GRACE_SECONDS:
+        return []
+    else:
+        since = (question.get("pausedAt") or "")[:19]
+        after = [c for c in comments if since and c["created_at"][:19] > since]
+    return [c for c in after
+            if c["login"] == OWNER and not is_factory_comment(c) and c["id"] not in consumed]
 
 
 def reply_as_answer(replies):
-    """(option or None, text): a reply whose first word is an option chooses it."""
+    """(option or None, text): a reply whose first line is an option and nothing else chooses it.
+    "Drop the border" is a sentence, not the option `drop`. With several replies the newest one
+    decides: "drop", then "no wait, build it", is an answer in words."""
     text = "\n\n".join(c["body"].strip() for c in replies)
-    first = re.split(r"\s+", text, maxsplit=1)[0].strip(".,:;!").lower()
+    lines = replies[-1]["body"].strip().splitlines()
+    first = lines[0].strip(" .,:;!`*").lower() if lines else ""
     return (first, text) if first in TRIAGE_OPTIONS else (None, text)
 
 
-def sync_clarify(question, watched):
+def with_questions(question, text):
+    """The owner's reply, followed by the questions it replies to and their proposed answers.
+
+    Archon hands the next triage the answer's text and nothing else from the ask: an "ok" alone
+    reaches it without the proposals it accepts, and triage then writes new ones."""
+    context = (question.get("context") or "").strip()
+    at = context.find(QUESTIONS_HEADING)
+    if at < 0:  # the pack changed its wording: send the whole context instead of nothing
+        log(event="questions_heading_missing", ref=question.get("ref"))
+    asked = context[at + len(QUESTIONS_HEADING):].strip() if at >= 0 else context
+    if not asked:
+        return text
+    return (f"{text}\n\nThis replies to the questions triage asked on the issue. "
+            f"Each one came with a proposed answer:\n{asked}")[:ANSWER_TEXT_LIMIT]
+
+
+def sync_clarify(question, state):
     """Answer triage's question with the owner's reply on the issue. True when answered."""
     issue = issue_of(question)
-    since = question.get("pausedAt")
-    if not issue or not since or not OWNER:
+    ref = question["ref"]
+    if not issue or not OWNER or time.time() - state["tried"].get(ref, 0) < RETRY_SECONDS:
         return False
-    watched.add(issue)
-    replies = owner_replies(issue_comments(*issue), since)
+    if issue not in state["watched"]:
+        state["watched"].add(issue)
+        save_state(state)
+    consumed = state["consumed"].setdefault("#".join(issue), [])
+    replies = owner_replies(issue_comments(*issue), question, consumed)
     if not replies:
         return False
     option, text = reply_as_answer(replies)
-    return answer(question, option, text, who=FROM_ISSUE)
+    if not option:
+        text = with_questions(question, text)
+    if answer(question, option, text, who=FROM_ISSUE) is None:
+        if not any(item.get("ref") == ref for item in attention_items()):
+            log(event="answered_elsewhere", ref=ref, item=question["item"]["key"])
+            return True  # closed in the meantime, in Slack or in the console: nothing failed
+        # Archon refused it: try again in ten minutes, and say so once instead of failing in silence.
+        state["tried"][ref] = time.time()
+        tell(state, f"failed:{ref}",
+             f"*{subject(question)}: your reply on the issue could not be handed to Archon*\n\n"
+             f"Answer in Archon instead: {console_of(question)}")
+        return False
+    consumed.extend(c["id"] for c in replies)
+    save_state(state)
+    return True
 
 
 def echo_answers(repo, number, posted):
-    """Copy onto the issue the answers given outside it (Slack, console), once each."""
+    """Copy onto the issue the answers given outside it (Slack, console), once each. True when
+    nothing is left to copy."""
     key = f"issue-{number}"
+    if not OWNER:
+        return True
     cwd = project_path(repo)
     record = run_json(CLI + ["workflow", "runs", "--item", key, "--cwd", cwd, "--json"])
     todo = [a for a in record.get("answers") or []
@@ -240,8 +394,9 @@ def echo_answers(repo, number, posted):
             and not a.get("withdrawn")
             and (a.get("by") or {}).get("declared") not in OWN_NAMES]
     if not todo:
-        return
-    existing = "\n".join(c["body"] for c in issue_comments(repo, number))
+        return True
+    copied = True
+    existing = "\n".join(c["body"] for c in issue_comments(repo, number) if c["login"] == OWNER)
     for a in todo:
         marker = ANSWER_MARKER.format(ref=a["ref"])
         if marker not in existing:
@@ -258,8 +413,10 @@ def echo_answers(repo, number, posted):
             log(event="answer_copied" if done.returncode == 0 else "answer_copy_failed",
                 item=key, ref=a["ref"], detail=(done.stdout or done.stderr).strip()[-200:])
             if done.returncode != 0:
+                copied = False
                 continue
         posted.add(a["ref"])
+    return copied
 
 
 def issues_in_work():
@@ -300,16 +457,55 @@ def slack_post(channel, text):
     return reply.get("ok") is True, str(reply.get("error") or "")
 
 
+def plain(text):
+    """Text from a ticket or a stage, made safe for Slack: `<footer>` would read as a link."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def subject(item):
+    issue = issue_of(item)
+    if issue:
+        return f"Issue #{issue[1]} of {issue[0]}"
+    return (item.get("item") or {}).get("key") or "The factory"
+
+
+def console_of(item):
+    codebase = (item.get("project") or {}).get("codebaseId")
+    return CONSOLE.format(codebase=codebase) if codebase else "the Archon console"
+
+
+def trouble_announcement(item):
+    """The Slack text of something that waits for the owner and is not a question."""
+    kind = item["kind"]
+    run = item.get("run") or {}
+    lines = []
+    if kind == "stopped":
+        stopped = item.get("stoppedIn") or {}
+        stage = stopped.get("workflow", "").split(":")[-1]
+        lines.append(f"After the {stage} stage" + (f" ({stopped['outcome']})." if stopped.get("outcome") else "."))
+        lines.append(plain((item.get("summary") or "").strip()))
+        lines.append(plain(((item.get("failed") or {}).get("error") or "").strip()[:500]))
+    elif kind == "owner_lost":
+        start = item.get("start") or {}
+        command = (f"trigger execute {start['requestId']} --host {start['hostId']}" if start
+                   else f"workflow resume {run.get('id', '<run id>')} --detach")
+        lines.append(f"The {run.get('workflow', '').split(':')[-1] or 'run'} stage was cut, usually by a restart. "
+                     f"Take it up again with: `scripts/factory cli {command}`")
+    elif kind == "usage_limit":
+        lines.append(f"The {run.get('workflow', '').split(':')[-1] or 'run'} stage waits until {item.get('resetAt', 'the reset')}.")
+    lines.append(f"See it in Archon: {console_of(item)}")
+    return "\n\n".join(filter(None, [f"*{subject(item)} {TROUBLES[kind]}*", *lines]))
+
+
 def announcement(question):
     """The Slack text of one open question: what is asked, and where to answer."""
     issue = issue_of(question)
     stage = (question.get("askedIn") or {}).get("workflow", "").split(":")[-1] or "a stage"
-    title = f"Issue #{issue[1]} of {issue[0]}" if issue else (question.get("item") or {}).get("key", "A ticket")
+    title = subject(question)
     context = (question.get("context") or "").strip()
     if len(context) > SLACK_TEXT_LIMIT:
         context = context[:SLACK_TEXT_LIMIT].rstrip() + " […]"
-    codebase = (question.get("project") or {}).get("codebaseId")
-    console = CONSOLE.format(codebase=codebase) if codebase else "the Archon console"
+    console = console_of(question)
     if asked_in(question, MERGE_QUESTIONS):
         change = (asking_inputs(question) or {}).get("change", "").strip()
         where = (f"Merge or close the pull request on GitHub and the factory records it: {change}"
@@ -318,79 +514,124 @@ def announcement(question):
         where = (f"Answer in a comment on the issue, in your own words (\"ok\" accepts the proposed answers): "
                  f"https://github.com/{issue[0]}/issues/{issue[1]}\n"
                  f"Or here: mention the bot with your answer, for example `answer issue {issue[1]}: ok`.")
+        recommended = (question.get("recommendation") or {}).get("option")
+        if recommended in RECOMMENDED:
+            where += (f"\nIn the Archon console the recommended button is `{recommended}`: "
+                      f"{RECOMMENDED[recommended]}. To get it built, answer in words.")
     else:
         where = f"Answer in Archon: {console}"
     return "\n\n".join(filter(None, [
         f"*{title} needs your answer* ({stage})",
-        (question.get("message") or "").strip(),
-        context,
+        plain((question.get("message") or "").strip()),
+        plain(context),
         where,
     ]))
 
 
-def load_announced():
+def load_state():
+    """What is kept across restarts: what was announced, which comments were sent as answers, and
+    which issues still wait for an answer to be copied onto them."""
     try:
         with open(STATE_FILE) as handle:
-            return set(json.load(handle).get("announced") or [])
+            kept = json.load(handle)
     except (OSError, ValueError):
-        return set()
+        kept = {}
+    consumed = kept.get("consumed") if isinstance(kept.get("consumed"), dict) else {}
+    return {"announced": set(kept.get("announced") or []),
+            "consumed": {key: list(ids) for key, ids in consumed.items()},
+            "watched": {tuple(issue) for issue in kept.get("watched") or [] if len(issue) == 2}}
 
 
-def save_announced(announced):
+def save_state(state):
     temporary = STATE_FILE + ".tmp"
     with open(temporary, "w") as handle:
-        json.dump({"announced": sorted(announced)}, handle)
+        json.dump({"announced": sorted(state["announced"]), "consumed": state["consumed"],
+                   "watched": sorted(state["watched"])}, handle)
     os.replace(temporary, STATE_FILE)
 
 
-def announce(question, state):
-    """Tell the owner in Slack about an open question, once."""
-    ref = question["ref"]
-    if ref in state["announced"] or time.time() - state["announce_tried"].get(ref, 0) < RETRY_SECONDS:
+def tell(state, key, text):
+    """Post `text` in the factory's Slack channel once per `key`; a failed post is tried again
+    after ten minutes."""
+    if key in state["announced"] or time.time() - state["announce_tried"].get(key, 0) < RETRY_SECONDS:
         return
     channel = slack_channel()
     if not channel or not os.environ.get("SLACK_BOT_TOKEN"):
         return
-    state["announce_tried"][ref] = time.time()
+    state["announce_tried"][key] = time.time()
     try:
-        sent, error = slack_post(channel, announcement(question))
-    except Exception as failure:  # the network, or Slack: the next try is in ten minutes
+        sent, error = slack_post(channel, text)
+    except Exception as failure:  # the network, or Slack
         sent, error = False, type(failure).__name__
-    log(event="announced" if sent else "announce_failed", ref=ref,
-        item=(question.get("item") or {}).get("key"), detail=error)
+    log(event="announced" if sent else "announce_failed", ref=key, detail=error)
     if sent:
-        state["announced"].add(ref)
-        save_announced(state["announced"])
+        state["announced"].add(key)
+        save_state(state)
+
+
+def announce(question, state):
+    """Tell the owner in Slack about an open question, or about a trouble, once."""
+    ref = question["ref"]
+    if ref in state["announced"] or time.time() - state["announce_tried"].get(ref, 0) < RETRY_SECONDS:
+        return
+    try:
+        text = announcement(question) if is_ask(question) else trouble_announcement(question)
+    except Exception:  # what the text reads could not be fetched: the short form still tells
+        text = f"*{subject(question)} needs you*\n\nSee it in Archon: {console_of(question)}"
+    tell(state, ref, text)
 
 
 # Loop -----------------------------------------------------------------------------------------
 
 def sync_once(state):
-    asks = open_asks()
-    for question in asks:
+    items = attention_items()
+    asked = set()
+    for question in items:
+        if not is_ask(question):
+            if question.get("kind") in TROUBLES and not is_quiet_end(question):
+                announce(question, state)
+            continue
+        answered = False
         try:
             if asked_in(question, MERGE_QUESTIONS):
-                answered = sync_merge(question, state["tried"])
+                answered = sync_merge(question, state)
             elif asked_in(question, CLARIFY_QUESTIONS):
-                answered = sync_clarify(question, state["watched"])
-            else:
-                answered = False
-            if not answered:
-                announce(question, state)
+                asked.add(issue_of(question))
+                answered = sync_clarify(question, state)
         except Exception as error:  # one question that fails does not hold back the others
             log(event="question_failed", ref=question.get("ref"), error=str(error)[-400:])
-    still_open = {question["ref"] for question in asks}
-    if state["announced"] - still_open:
-        state["announced"] &= still_open
-        save_announced(state["announced"])
-    for repo, number in issues_in_work() | state["watched"]:
-        echo_answers(repo, number, state["posted"])
+        if not answered:  # also when its sync failed: the owner still has to hear of it
+            announce(question, state)
+    # Forget what is no longer open: its announcement, and the notice of a reply that failed.
+    still_open = {item["ref"] for item in items if item.get("ref")}
+    kept = {key for key in state["announced"] if key.split("failed:", 1)[-1] in still_open}
+    if kept != state["announced"]:
+        state["announced"] = kept
+        save_state(state)
+    # An answered question is copied to its issue on this pass, then the issue is no longer
+    # watched for itself: the in-work label keeps it in the list while the factory works on it.
+    try:
+        in_work = issues_in_work()
+    except Exception as error:
+        log(event="issues_failed", error=str(error)[-300:])
+        in_work = set()
+    pending = set()
+    for repo, number in in_work | state["watched"]:
+        try:
+            if not echo_answers(repo, number, state["posted"]):
+                pending.add((repo, number))
+        except Exception as error:  # an issue that fails does not hold back the others
+            log(event="echo_failed", item=f"issue-{number}", error=str(error)[-300:])
+            pending.add((repo, number))
+    watched = (state["watched"] & asked) | (state["watched"] & pending)
+    if watched != state["watched"]:
+        state["watched"] = watched
+        save_state(state)
 
 
 def main():
     log(event="started", every_seconds=EVERY_SECONDS, owner=OWNER)
-    state = {"tried": {}, "watched": set(), "posted": set(),
-             "announced": load_announced(), "announce_tried": {}}
+    state = {"tried": {}, "posted": set(), "announce_tried": {}, **load_state()}
     while True:
         try:
             sync_once(state)

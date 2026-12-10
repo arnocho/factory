@@ -12,13 +12,13 @@ Everything else runs locally.
 |---|---|
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
 | GitHub watcher | `archon workflow wake --watch`, started next to the server in the same container: reads the repository every 60 seconds, no webhook, no public URL |
-| GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, announces every open question in Slack, and carries the answers to triage's questions between the issue and Archon |
+| GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, announces in Slack every open question and every ticket that stopped, lost its run or waits for the usage limit, and carries the answers to triage's questions between the issue and Archon |
 | Request interview | `config/skills/factory-intake`, a skill of the chat agent: a request typed in Slack gets questions first, then becomes a precise issue on the owner's go |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
 | Model | Claude Code, on a subscription token from `claude setup-token` |
 | Issues, pull requests, CI | GitHub and GitHub Actions |
-| Chat control | Slack in Socket Mode, no public URL: questions that wait for the owner are posted in one channel, with their buttons |
+| Chat control | Slack in Socket Mode, no public URL: what waits for the owner is announced in one channel |
 
 The work happens in a separate repository: `palette-lab`, a small Next.js color palette app.
 
@@ -36,10 +36,15 @@ scripts/factory logs
 scripts/factory stop
 ```
 
-The Archon console is at `http://127.0.0.1:3000`. It listens on the laptop only.
+The Archon console is at `http://127.0.0.1:3000`. It listens on the laptop only, and its API asks for
+no login. `WEB_UI_ORIGIN` keeps another site open in the browser from reading its answers; it does not
+keep such a site from sending it a request, which Archon 0.18.0 accepts without checking where it comes
+from.
 
 `config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan, the two
-reviews and the merge decision, Sonnet for the rest. Archon runs at most two runs at once.
+reviews and the merge decision, Sonnet for the rest. It ships in the image and is installed at every
+start: change it, then run `scripts/factory build`. Archon runs at most two runs at once
+(`concurrency: runs: 2` in `/.archon/config.yaml`, which lives in the data volume only).
 
 ## Slack
 
@@ -67,9 +72,10 @@ A vague ticket gets questions before anyone builds it.
   When something is missing, it asks at most five questions, each with a proposed answer. Archon shows them
   in its console and posts them on the issue. It sends nothing to Slack for a question a finished stage left,
   so `scripts/forge-sync.py` announces each one in the Slack channel. Answer by writing a comment on the
-  issue ("ok" accepts the proposed answers; a comment that starts with `build`, `split`, `reshape` or `drop`
-  picks that option), or tell the bot in Slack. Triage then runs again with the answers. `reshape` closes
-  the ticket so you can rewrite it yourself.
+  issue: "ok" accepts the proposed answers, and a comment whose first line is only `build`, `split`,
+  `reshape` or `drop` picks that option. Or tell the bot in Slack. Triage then runs again with the answer
+  and with the questions it replies to. `reshape`, the button Archon recommends in its console, builds
+  nothing and leaves the issue open for you to rewrite.
 - **From Slack.** `@factory add a stylish homepage` gets the same questions in the thread, then a draft
   issue. On your go, the bot creates the issue with the `factory` label and the pipeline starts.
 

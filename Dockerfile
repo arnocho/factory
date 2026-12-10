@@ -25,3 +25,6 @@ COPY config/skills /opt/factory/skills
 # The factory's rules for every project (the triage bar); scripts/apply-policies.py points
 # each project's triage at them.
 COPY config/policy /opt/factory/policy
+# The model of each of the factory's roles; the entrypoint installs it into the data volume,
+# where the starts read it, at every start.
+COPY config/factory-run-config.yaml /opt/factory/factory-run-config.yaml

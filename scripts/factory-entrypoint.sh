@@ -8,8 +8,8 @@
 #
 # - wake: `archon workflow wake --watch`, which reads GitHub every 60 seconds (the factory label,
 #   the waits for CI) and starts what follows. The pack calls it the wake timer.
-# - forge-sync: answers the merge question when a pull request was merged or closed on GitHub
-#   (see /usr/local/bin/factory-forge-sync).
+# - forge-sync: keeps Archon, GitHub and Slack in step (merges made on GitHub, answers written
+#   on the issue, announcements in Slack; see /usr/local/bin/factory-forge-sync).
 #
 # Each helper runs as appuser, waits for the server to be healthy, and is restarted if it exits.
 set -eu
@@ -36,6 +36,10 @@ for skill in /opt/factory/skills/*/; do
   cp -R "$skill" "/home/appuser/.claude/skills/$name"
 done
 chown -R appuser:appuser /home/appuser/.claude/skills
+
+# The model of each role (config/factory-run-config.yaml), where every start reads it.
+install -o appuser -g appuser -m 0644 /opt/factory/factory-run-config.yaml /.archon/factory-run-config.yaml \
+  || echo "factory: the model settings could not be installed, the earlier copy stays" >&2
 
 # The factory's rules for every project's triage (config/policy), into each triage binding.
 gosu appuser python3 /usr/local/bin/factory-apply-policies || true

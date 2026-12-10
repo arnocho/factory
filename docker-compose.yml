@@ -11,6 +11,9 @@ services:
     image: factory-archon:0.18.0-node26
     pull_policy: never
     restart: unless-stopped
+    # A small init as process 1: without it the processes the agents leave behind (dev servers,
+    # browsers) stay as zombies until the container restarts.
+    init: true
     # A fixed host name: Archon records which host owns a run, and the container's own name
     # changes on every recreate.
     hostname: archon-factory
@@ -40,6 +43,10 @@ services:
       # What the watcher reads on GitHub, and which label starts which workflow. It lives in the
       # data volume; `scripts/factory sources` writes it.
       ARCHON_WEBHOOK_SOURCES: /.archon/sources.json
+      # Only the console's own page may read the API's answers. Without this Archon lets any web
+      # page open in the browser read them (CORS `*`); the API has no login on a one-owner install.
+      # This does not stop such a page from sending a request: Archon checks no origin.
+      WEB_UI_ORIGIN: http://127.0.0.1:3000
     ports:
       - "127.0.0.1:3000:3000"
     volumes:

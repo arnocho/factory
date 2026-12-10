@@ -17,19 +17,36 @@ vm_running() { colima status "$PROFILE" >/dev/null 2>&1; }
 # Archon plus Node 26, from ./Dockerfile; only the Dockerfile is sent (see .dockerignore).
 build_image() { docker build -t "$IMAGE" "$ROOT"; }
 
+# True when the Archon container runs. A state that cannot be read stops the command: it must
+# not pass for "no container", which would let a restart through.
+container_running() {
+  local id
+  if ! id=$(dc ps -q --status running app 2>/dev/null); then
+    echo "The container's state could not be read (docker-compose failed). Nothing was changed." >&2
+    exit 1
+  fi
+  [[ -n "$id" ]]
+}
+
 # A restart kills the process of every running run, which then stays "running, owner not
-# answering" until it is resumed. Refuse while one runs; FORCE=1 overrides.
+# answering" until it is resumed. Refuse while one runs, and also when the runs cannot be read:
+# not knowing is no reason to kill one. FORCE=1 overrides.
 require_idle() {
   [[ "${FORCE:-}" == 1 ]] && return 0
   vm_running || return 0
+  container_running || return 0
   local running
-  running=$(dc exec -T -u appuser app python3 -c '
+  if ! running=$(dc exec -T -u appuser app python3 -c '
 import sqlite3
 db = sqlite3.connect("file:/.archon/archon.db?mode=ro", uri=True)
 print(db.execute("select count(*) from remote_agent_workflow_runs where status = ?", ("running",)).fetchone()[0])
-' 2>/dev/null || echo 0)
+' 2>/dev/null); then
+    echo "The runs could not be read, so a restart might kill one that works. Try again, or run again with FORCE=1."
+    exit 1
+  fi
   if [[ "$running" != 0 ]]; then
     echo "$running run(s) working now: a restart would kill them. Wait until the Runs tab shows none, or run again with FORCE=1."
+    echo "A run that died with an earlier restart also counts (the console shows it as owner not answering): resume or abandon it first."
     exit 1
   fi
 }
@@ -42,7 +59,15 @@ case "${1:-status}" in
         --vm-type vz --mount-type virtiofs --mount none --activate=false
     fi
     docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
-    dc up -d
+    # `up` recreates a running container when docker-compose.yml or the image changed, which
+    # would kill a working run: in that case the container is left as it is.
+    if (require_idle) >/dev/null 2>&1; then
+      dc up -d
+    else
+      dc up -d --no-recreate
+      echo "A run is recorded as working, so the running container was left as it is."
+      echo "To apply a change of docker-compose.yml or of the image, run scripts/factory build once no run works."
+    fi
     ;;
   build)
     require_idle
@@ -110,7 +135,8 @@ set -eu
 # Without this list the bot obeys anyone in the workspace.
 [ "${SLACK_ALLOWED_USER_IDS:-}" = "$MEMBER" ] \
   || { echo "Add SLACK_ALLOWED_USER_IDS=$MEMBER to .env, then run this again"; exit 1; }
-# Every question that waits for you is also posted, with its buttons, in this channel.
+# Archon posts in this channel the question of a run that pauses for you, with its buttons, and
+# the factory's sync announces there, as plain text, the questions a finished stage left.
 python3 - <<'PY'
 import os, re
 path = "/.archon/config.yaml"
