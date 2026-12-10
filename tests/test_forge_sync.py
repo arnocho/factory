@@ -238,4 +238,12 @@ assert fs.short("a  b\n c") == "a b c" and fs.short("word " * 100, 30) == "word 
 fs.STATE_FILE = os.path.join(tempfile.mkdtemp(), "state.json"); open(fs.STATE_FILE, "w").write('{"announced": ["ask:9"]}')
 assert fs.load_state() == {"announced": {"ask:9"}, "consumed": {}, "watched": set()}
 assert "test-token-not-real" not in json.dumps(LOGS, default=str)
+# The land stage started here gets the factory's land policy when the image holds it, and none otherwise.
+fs.LAND_POLICY = "/nonexistent/land.md"
+c, _ = harness("MERGED"); fs.sync_merge(MERGE_Q, fresh()); s = started_land(c)
+assert len(s) == 1 and not any(str(a).startswith("land_policy=") for a in s[0]["args"]), "no policy file, no input"
+with tempfile.NamedTemporaryFile(suffix=".md") as policy:
+    fs.LAND_POLICY = policy.name
+    c, _ = harness("MERGED"); fs.sync_merge(MERGE_Q, fresh()); s = started_land(c)
+    assert len(s) == 1 and f"land_policy={policy.name}" in s[0]["args"], "the policy file is passed on"
 print("all cases pass")

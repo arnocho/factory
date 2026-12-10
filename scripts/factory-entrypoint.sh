@@ -46,7 +46,8 @@ install -o appuser -g appuser -m 0644 /opt/factory/policy/writing.md /home/appus
 install -o appuser -g appuser -m 0644 /opt/factory/factory-run-config.yaml /.archon/factory-run-config.yaml \
   || echo "factory: the model settings could not be installed, the earlier copy stays" >&2
 
-# The factory's rules for every project's triage (config/policy), into each triage binding.
+# The factory's rules for every project (config/policy), into each binding that starts triage, the
+# land gate, the land stage or the landed check, with the land gate's switch (FACTORY_LAND_GATE).
 gosu appuser python3 /usr/local/bin/factory-apply-policies || true
 
 cd /app

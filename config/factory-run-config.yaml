@@ -1,14 +1,14 @@
 # Models for the factory's roles: the "balanced" setup chosen on 2026-12-09, changed on 2026-12-10.
-# Opus where a weak call costs the most: the plan and the code review.
+# Opus where a weak call costs the most: the plan, the code review and the land gate, which
+# merges by itself since 2026-12-10 (FACTORY_LAND_GATE: policy in docker-compose.yml).
 # Sonnet for building, the other checks and the short judgments. Since 2026-12-10 also for the
-# product check and the merge advice: the checks were 64% of a ticket's tokens, and the merge
-# advice decides nothing while land_gate is shadow (the owner merges).
+# product check: the checks were 64% of a ticket's tokens.
 # Claude Code only, on the subscription: no Codex, no paid API.
 aliases:
   '@planner': { provider: claude, model: opus }
   '@reviewer': { provider: claude, model: opus }
   '@product-reviewer': { provider: claude, model: sonnet }
-  '@land-gate': { provider: claude, model: sonnet }
+  '@land-gate': { provider: claude, model: opus }
   '@builder': { provider: claude, model: sonnet }
   '@manager': { provider: claude, model: sonnet }
   '@test-checker': { provider: claude, model: sonnet }

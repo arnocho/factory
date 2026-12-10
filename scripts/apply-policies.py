@@ -1,13 +1,25 @@
 #!/usr/bin/env python3
 """Hold every project to the factory's own rules, without a file in each project's repository.
 
-The pack reads its triage rule from its `triage_policy` setting. Archon takes a setting from the
-project's repository (`.archon/packs/<pack>.yaml`) or from the inputs a start supplies, and the
-inputs win. So this script writes the factory's rule into the inputs of every binding that starts
-triage, for every project registered here. A binding that already names another rule keeps it.
+The pack reads each rule from a setting: `triage_policy` for triage, `land_policy` for the land gate,
+the land stage and the landed check, and `land_gate` for whether the gate acts on the land policy.
+Archon takes a setting from the project's repository (`.archon/packs/<pack>.yaml`) or from the inputs
+a start supplies, and the inputs win. So this script writes the factory's rules into the inputs of
+every binding that starts one of those stages, for every project registered here.
+
+- A document (a policy file): a binding that already names another document keeps it.
+- A switch (`land_gate`): the factory's value replaces what the binding holds, so a change of the
+  switch reaches every binding at the next start, in both directions.
+
+The land gate's switch is FACTORY_LAND_GATE in docker-compose.yml: `policy` lets the gate land what
+the land policy allows, anything else (or nothing) keeps it a shadow that asks before every merge.
+
+The switch is written whatever else goes wrong: a binding file that cannot be read or written is
+left as it is and named, the others still get it, and a missing policy file holds back the
+documents only. A gate on `policy` with no land policy named asks every time.
 
 scripts/factory-entrypoint.sh runs it at every start of the container, so a project added since
-gets the rule too. The rules themselves are in config/policy/, copied into the image.
+gets the rules too. The rules themselves are in config/policy/, copied into the image.
 """
 
 import glob
@@ -16,43 +28,79 @@ import os
 import sys
 
 TRIGGERS = "/.archon/triggers"
-# workflow name suffix -> (pack setting, the factory's file for it)
-POLICIES = {
-    ":triage": ("triage_policy", "/opt/factory/policy/triage.md"),
+POLICY_DIR = "/opt/factory/policy"
+# stage (the workflow's name after the pack's) -> {pack setting: the factory's document for it}
+DOCUMENTS = {
+    "triage": {"triage_policy": f"{POLICY_DIR}/triage.md"},
+    "landgate": {"land_policy": f"{POLICY_DIR}/land.md"},
+    "land": {"land_policy": f"{POLICY_DIR}/land.md"},
+    "landed": {"land_policy": f"{POLICY_DIR}/land.md"},
 }
 
 
-def apply(folder=TRIGGERS):
-    changed = []
-    for path in sorted(glob.glob(os.path.join(folder, "*.json"))):
-        with open(path) as handle:
-            data = json.load(handle)
-        launch = (data.get("binding") or {}).get("launch") or {}
-        for suffix, (name, value) in POLICIES.items():
-            if not str(launch.get("workflowName", "")).endswith(suffix):
-                continue
-            inputs = launch.get("inputs") or {}
-            if inputs.get(name):  # already the factory's rule, or one chosen by hand
-                continue
-            launch["inputs"] = {**inputs, name: value}
-            # Write beside it and rename, as `archon trigger add` does: the engine reads only *.json.
-            temporary = path + ".tmp"
-            with open(temporary, "w") as handle:
-                json.dump(data, handle, indent=2)
-                handle.write("\n")
-            os.replace(temporary, path)
-            changed.append(os.path.basename(path))
-    return changed
+def land_gate():
+    """`policy` only when the switch says exactly that: any other value is the shadow."""
+    return "policy" if os.environ.get("FACTORY_LAND_GATE", "").strip() == "policy" else "shadow"
+
+
+def switches():
+    """stage -> {pack setting: the factory's value}, read when the script runs."""
+    return {"landgate": {"land_gate": land_gate()}}
+
+
+def apply_one(path, switched, documents):
+    """Write the factory's settings into one binding file. True when the file changed."""
+    with open(path) as handle:
+        data = json.load(handle)
+    launch = (data.get("binding") or {}).get("launch")
+    if not isinstance(launch, dict):
+        return False
+    stage = str(launch.get("workflowName", "")).rsplit(":", 1)[-1]
+    before = launch.get("inputs") or {}
+    if not isinstance(before, dict):
+        raise TypeError("its inputs are not an object")
+    after = dict(before)
+    if documents:
+        for name, value in DOCUMENTS.get(stage, {}).items():
+            if not after.get(name):  # one chosen by hand stays
+                after[name] = value
+    after.update(switched.get(stage, {}))
+    if after == before:
+        return False
+    launch["inputs"] = after
+    # Write beside it and rename, as `archon trigger add` does: the engine reads only *.json.
+    temporary = path + ".tmp"
+    with open(temporary, "w") as handle:
+        json.dump(data, handle, indent=2)
+        handle.write("\n")
+    os.replace(temporary, path)
+    return True
+
+
+def apply(folder=None, documents=True):
+    """Every binding file of the folder. Returns the files changed and the files left unread."""
+    changed, skipped = [], []
+    switched = switches()
+    for path in sorted(glob.glob(os.path.join(TRIGGERS if folder is None else folder, "*.json"))):
+        try:
+            if apply_one(path, switched, documents):
+                changed.append(os.path.basename(path))
+        except (OSError, ValueError, TypeError, AttributeError) as error:
+            skipped.append(f"{os.path.basename(path)}: {error}")
+    return changed, skipped
 
 
 def main():
-    missing = [value for _, value in POLICIES.values() if not os.path.isfile(value)]
+    files = sorted({value for settings in DOCUMENTS.values() for value in settings.values()})
+    missing = [value for value in files if not os.path.isfile(value)]
     if missing:
-        print(f"factory: policy file missing, nothing applied: {', '.join(missing)}", file=sys.stderr)
-        return 1
-    changed = apply()
-    print(f"factory: policies applied to {len(changed)} binding(s)", file=sys.stderr)
-    return 0
+        print(f"factory: policy file missing, only the land gate's switch is applied: {', '.join(missing)}",
+              file=sys.stderr)
+    changed, skipped = apply(documents=not missing)
+    for line in skipped:
+        print(f"factory: binding left as it is, it could not be read or written: {line}", file=sys.stderr)
+    print(f"factory: policies applied to {len(changed)} binding(s), land gate: {land_gate()}", file=sys.stderr)
+    return 1 if missing or skipped else 0
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 # factory
 
 A small software factory that runs on one laptop. Coding agents take GitHub issues and turn them into pull
-requests. A person orders each issue and approves each merge.
+requests. A person orders each issue. A small change that a written policy allows merges by itself; any
+other waits for that person's answer.
 
 The model runs on a Claude subscription through the official `claude` CLI, so there is no per-token API bill.
 Everything else runs locally.
@@ -50,7 +51,7 @@ keep such a site from sending it a request, which Archon 0.18.0 accepts without 
 from.
 
 `config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan and the
-code review, Sonnet for the rest. It ships in the image and is installed at every
+code review and the land gate, Sonnet for the rest. It ships in the image and is installed at every
 start: change it, then run `scripts/factory build`. Archon runs at most two runs at once
 (`concurrency: runs: 2`) and its chat answers with Sonnet (`assistants: claude: model: sonnet`); both are
 in `/.archon/config.yaml`, which lives in the data volume only and is read when Archon starts.
@@ -113,6 +114,29 @@ A vague ticket gets questions before anyone builds it.
 The sync has offline tests, with every outside call replaced:
 `python3 -I tests/test_forge_sync.py scripts/forge-sync.py`.
 
+## Merging
+
+When a change is built, checked and green on GitHub, the land gate judges it against the factory's land
+policy (`config/policy/land.md`, the same for every project): green checks at the reviewed commit, a clean
+merge, a small change that does one thing, no test deleted or skipped, no protected path (CI,
+dependencies, the factory's settings, secrets, stored data), no new call to another host, a merge that a
+revert undoes, and nothing left open by the checks. The land stage merges only a change whose head
+contains the branch's newest commit; one that fell behind goes back to its builder first.
+
+- Every line holds: the change is merged with no question, and the landed check then reads the branch's
+  checks after the merge.
+- One line fails, or cannot be established: the gate asks, and its question names the line.
+
+`FACTORY_LAND_GATE` in `docker-compose.yml` is the switch. `policy` is the behaviour above. `shadow` asks
+before every merge and says what the policy would have done. Change the line, then run
+`scripts/factory start` once no run is working: with a run at work the container is left as it is and the
+old value stays (`FORCE=1 scripts/factory build` applies it at once and cuts that run). A change of
+`config/policy/land.md` needs `scripts/factory build`, because the policy is copied into the image.
+
+`scripts/apply-policies.py` writes the switch and the policy into the bindings of the land gate, the land
+stage and the landed check at every start, where they win over a project's own settings file. Its
+offline tests: `python3 -I tests/test_apply_policies.py scripts/apply-policies.py`.
+
 ## Short messages
 
 What the factory writes for a person stays short. `config/policy/writing.md` is installed at every start
@@ -127,7 +151,8 @@ fixed in Archon 0.18.0 and is not shortened here.
 ## Rules
 
 - An issue runs only when its owner adds the `factory` label.
-- Nothing merges without the owner's `land` answer.
+- A change merges by itself only when every line of the land policy holds; any other waits for the
+  owner's `land` answer.
 - The GitHub token can reach the app repository and nothing else.
 - Secrets stay in `.env`, which git ignores.
 - The Slack bot obeys one Slack account, the owner's.

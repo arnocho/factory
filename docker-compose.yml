@@ -40,6 +40,12 @@ services:
       ARCHON_TRIGGER_HOST: factory
       # The Archon user runs act as, the same for the server and the CLI.
       ARCHON_USER_ID: arnocho
+      # Whether the land gate merges by itself. `policy`: a change that every line of the factory's
+      # land policy (config/policy/land.md) holds for is merged with no question, any other change
+      # asks. `shadow`: it asks before every merge and says what the policy would have done.
+      # scripts/apply-policies.py writes it into the gate's bindings at every start. Going back is
+      # this line, then `scripts/factory start` once no run works (see "Merging" in README.md).
+      FACTORY_LAND_GATE: policy
       # What the watcher reads on GitHub, and which label starts which workflow. It lives in the
       # data volume; `scripts/factory sources` writes it.
       ARCHON_WEBHOOK_SOURCES: /.archon/sources.json

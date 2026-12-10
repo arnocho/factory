@@ -58,6 +58,9 @@ TRIAGE_OPTIONS = ("build", "split", "reshape", "drop")
 OWN_WORDS = "other"
 LAND = "dynamous-community/archon-software-factory:land"
 LAND_INPUTS = ("item", "change", "land_on", "noticed")
+# The factory's land policy (config/policy/land.md). scripts/apply-policies.py gives it to every land
+# stage a binding starts; the one started here gets it the same way.
+LAND_POLICY = "/opt/factory/policy/land.md"
 # The models of each role (see config/factory-run-config.yaml), copied into the data volume.
 RUN_CONFIG = "/.archon/factory-run-config.yaml"
 ARCHON_CONFIG = "/.archon/config.yaml"
@@ -226,6 +229,8 @@ def start_land(question, inputs, text):
             with open(path, "w") as handle:
                 handle.write(inputs.get(name) or "")
             args += ["--input-file", f"{name}={path}"]
+        if os.path.isfile(LAND_POLICY):
+            args += ["--input", f"land_policy={LAND_POLICY}"]
         done = subprocess.run(args, capture_output=True, text=True, timeout=180)
     log(event="land_started" if done.returncode == 0 else "land_start_failed", item=question["item"]["key"],
         detail=(done.stdout or done.stderr).strip()[-300:])
