@@ -34,17 +34,24 @@ scripts/factory tracker   # posts each ticket's status and questions on its issu
 scripts/factory status    # VM, container and console health
 scripts/factory logs
 scripts/factory stop
+scripts/factory autostart on|off|status   # brings the factory back at login and after a wake
 ```
+
+`autostart on` installs a per-user launch agent that checks the console every minute and, when it does
+not answer, starts the VM (with the same flags as `start`) and the container. It recreates nothing, and
+it leaves a factory stopped with `scripts/factory stop` alone until the next `start`. Its script lives in
+`~/.local/share/factory`, because macOS lets no launch agent read under `~/Documents`.
 
 The Archon console is at `http://127.0.0.1:3000`. It listens on the laptop only, and its API asks for
 no login. `WEB_UI_ORIGIN` keeps another site open in the browser from reading its answers; it does not
 keep such a site from sending it a request, which Archon 0.18.0 accepts without checking where it comes
 from.
 
-`config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan, the two
-reviews and the merge decision, Sonnet for the rest. It ships in the image and is installed at every
+`config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan and the
+code review, Sonnet for the rest. It ships in the image and is installed at every
 start: change it, then run `scripts/factory build`. Archon runs at most two runs at once
-(`concurrency: runs: 2` in `/.archon/config.yaml`, which lives in the data volume only).
+(`concurrency: runs: 2`) and its chat answers with Sonnet (`assistants: claude: model: sonnet`); both are
+in `/.archon/config.yaml`, which lives in the data volume only and is read when Archon starts.
 
 ## Slack
 

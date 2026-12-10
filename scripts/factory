@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Control the local factory: one Colima VM named "factory", one Archon container inside it.
-# Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | tracker | cli <archon args...>
+# Usage: scripts/factory start | stop | status | logs | build | autostart on|off|status | sources | slack <channel> <member> | tracker | cli <archon args...>
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,6 +9,21 @@ PROFILE="factory"
 export DOCKER_HOST="unix://$HOME/.colima/$PROFILE/docker.sock"
 PORT=3000
 IMAGE="factory-archon:0.18.0-node26"
+# How the VM is started, here and by the autostart. No host folder is mounted into it: the
+# agent sees only its Docker volumes. Colima does not keep `--mount none` in the profile it
+# saves (a start without it mounts the home folder), so every start passes these.
+VM_FLAGS=(--cpus 4 --memory 6 --disk 30 --vm-type vz --mount-type virtiofs --mount none --activate=false)
+# The autostart: a per-user launch agent that runs a small script at login and every minute,
+# which also catches a wake from sleep. macOS lets no launch agent read under ~/Documents, so
+# `autostart on` writes that script, and everything it reads, outside the repository.
+AGENT="local.factory.autostart"
+AGENT_PLIST="$HOME/Library/LaunchAgents/$AGENT.plist"
+AGENT_HOME="$HOME/.local/share/factory"
+AGENT_SCRIPT="$AGENT_HOME/autostart.sh"
+AGENT_LOG="$HOME/Library/Logs/factory-autostart.log"
+# Left by `stop`, removed by `start` and `build`: the autostart leaves a factory that was
+# stopped on purpose alone.
+STOPPED="$AGENT_HOME/stopped"
 
 dc() { docker-compose --project-directory "$ROOT" -f "$ROOT/docker-compose.yml" "$@"; }
 
@@ -53,10 +68,9 @@ print(db.execute("select count(*) from remote_agent_workflow_runs where status =
 
 case "${1:-status}" in
   start)
+    rm -f "$STOPPED"
     if ! vm_running; then
-      # No host folder is mounted into the VM: the agent sees only its Docker volumes.
-      colima start "$PROFILE" --cpus 4 --memory 6 --disk 30 \
-        --vm-type vz --mount-type virtiofs --mount none --activate=false
+      colima start "$PROFILE" "${VM_FLAGS[@]}"
     fi
     docker image inspect "$IMAGE" >/dev/null 2>&1 || build_image
     # `up` recreates a running container when docker-compose.yml or the image changed, which
@@ -71,6 +85,7 @@ case "${1:-status}" in
     ;;
   build)
     require_idle
+    rm -f "$STOPPED"
     build_image
     dc up -d --force-recreate --remove-orphans
     ;;
@@ -80,7 +95,85 @@ case "${1:-status}" in
       dc stop || true
       colima stop "$PROFILE"
     fi
-    echo "Factory stopped."
+    mkdir -p "$AGENT_HOME" && touch "$STOPPED"
+    echo "Factory stopped. The autostart leaves it stopped until the next scripts/factory start."
+    ;;
+  autostart)
+    case "${2:-status}" in
+      on)
+        mkdir -p "$(dirname "$AGENT_PLIST")" "$(dirname "$AGENT_LOG")" "$AGENT_HOME"
+        # launchd gives a job almost no PATH: colima and docker need theirs.
+        tools="$(dirname "$(command -v colima)"):$(dirname "$(command -v docker)")"
+        # Docker restarts the container with the VM: the script only has to bring the VM up, with
+        # the same flags as `start`, and the container if it is down. It recreates nothing, so it
+        # cannot kill a run.
+        cat > "$AGENT_SCRIPT" <<EOF
+#!/bin/bash
+# Written by scripts/factory autostart on; change it there. Starts the factory when its console
+# does not answer. Nothing to do when it answers, when it was stopped on purpose, or while a
+# command of scripts/factory is at work.
+export PATH="$tools:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export DOCKER_HOST="unix://\$HOME/.colima/$PROFILE/docker.sock"
+[ -e "$STOPPED" ] && exit 0
+curl -fsS -m 5 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1 && exit 0
+pgrep -f "scripts/factory (start|build|stop)" >/dev/null 2>&1 && exit 0
+say() { echo "\$(date '+%Y-%m-%d %H:%M:%S') \$*"; }
+if [ ! -e "\$HOME/.colima/$PROFILE/colima.yaml" ]; then
+  say "no VM named $PROFILE yet: run scripts/factory start once"; exit 0
+fi
+say "the console does not answer"
+if ! colima status "$PROFILE" >/dev/null 2>&1; then
+  say "starting the VM"
+  colima start "$PROFILE" ${VM_FLAGS[*]} || { say "the VM did not start"; exit 1; }
+fi
+docker start factory-app-1 >/dev/null 2>&1 || say "the container did not start: run scripts/factory start"
+say "done"
+EOF
+        chmod 0755 "$AGENT_SCRIPT"
+        cat > "$AGENT_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AGENT</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>$AGENT_SCRIPT</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>StartInterval</key><integer>60</integer>
+  <key>ProcessType</key><string>Background</string>
+  <!-- The VM that a start brings up must outlive the job that started it. -->
+  <key>AbandonProcessGroup</key><true/>
+  <key>StandardOutPath</key><string>$AGENT_LOG</string>
+  <key>StandardErrorPath</key><string>$AGENT_LOG</string>
+</dict>
+</plist>
+EOF
+        launchctl bootout "gui/$(id -u)/$AGENT" 2>/dev/null || true
+        launchctl bootstrap "gui/$(id -u)" "$AGENT_PLIST"
+        echo "Autostart on: the factory starts at login and within a minute of a wake from sleep."
+        echo "Log: $AGENT_LOG"
+        ;;
+      off)
+        launchctl bootout "gui/$(id -u)/$AGENT" 2>/dev/null || true
+        rm -f "$AGENT_PLIST" "$AGENT_SCRIPT"
+        echo "Autostart off."
+        ;;
+      status)
+        if launchctl print "gui/$(id -u)/$AGENT" >/dev/null 2>&1; then
+          echo "Autostart: on"
+          launchctl print "gui/$(id -u)/$AGENT" | grep -E "last exit code|runs = " || true
+        else
+          echo "Autostart: off"
+        fi
+        if [[ -e "$STOPPED" ]]; then
+          echo "The factory was stopped on purpose: the autostart leaves it stopped."
+        fi
+        ;;
+      *)
+        echo "Usage: scripts/factory autostart on|off|status"
+        exit 1
+        ;;
+    esac
     ;;
   status)
     if ! vm_running; then echo "VM: stopped"; exit 0; fi
@@ -201,7 +294,7 @@ EOF
     dc exec -u appuser app bun run cli "$@"
     ;;
   *)
-    echo "Usage: scripts/factory start | stop | status | logs | build | sources | slack <channel> <member> | tracker | cli <archon args...>"
+    echo "Usage: scripts/factory start | stop | status | logs | build | autostart on|off|status | sources | slack <channel> <member> | tracker | cli <archon args...>"
     exit 2
     ;;
 esac
