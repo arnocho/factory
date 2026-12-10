@@ -18,6 +18,7 @@ def harness(pr_state="OPEN", runs=None, comments=(), answers=(), in_work=(), ask
             if fail_pr: raise RuntimeError("gh down")
             return {"state": pr_state, "mergedAt": "T", "mergedBy": {"login": "me"}, "closedAt": closed_at}
         if args[:3] == ["gh", "issue", "list"]: return [{"number": int(n)} for n in in_work]
+        if args[:3] == ["gh", "issue", "view"]: return {"title": "Add a <footer> | now"}
         if "attention" in args: return {"items": list(asks)}
         if "get" in args: return {"metadata": {"inputs": {"change": "https://github.com/o/r/pull/9", "item": "I", "land_on": "main"},
                                                "asks_result": json.dumps({"noticed": [{"what": "N1"}], "change": "x"})}}
@@ -86,7 +87,7 @@ c, _ = harness("MERGED", answer_rc=1); assert fs.sync_merge(MERGE_Q, fresh()) is
 c, _ = harness("CLOSED"); assert fs.sync_merge(MERGE_Q, fresh()) and [x[0] for x in answered(c)] == ["drop"]
 c, _ = harness("CLOSED", closed_at=RECENT); assert fs.sync_merge(MERGE_Q, fresh()) is False and c == [], "closed a moment ago may be reopened"
 c, _ = harness("OPEN"); assert fs.sync_merge(MERGE_Q, fresh()) is False and c == []
-c, p = harness("MERGED", land_rc=1); assert fs.sync_merge(MERGE_Q, fresh()) and len(p) == 1 and "no land stage could be started" in p[0][1], "a land that did not start is told"
+c, p = harness("MERGED", land_rc=1); assert fs.sync_merge(MERGE_Q, fresh()) and len(p) == 1 and "the steps after a merge did not start" in p[0][1], "a land that did not start is told"
 c, p = harness("MERGED"); assert fs.sync_merge(MERGE_Q, fresh()) and p == []
 
 # --- Issue reply -> answer
@@ -125,7 +126,7 @@ assert json.load(open(fs.STATE_FILE))["watched"] == [["o/r", "5"]], "watched iss
 
 # A refused answer: told once in Slack, retried after ten minutes, the comment stays unsent.
 st = fresh(); c, p = harness(comments=[ASK2, cm(11, "ok")], answer_rc=1, asks=[TRIAGE_Q])
-assert fs.sync_clarify(TRIAGE_Q, st) is False and len(answered(c)) == 1 and len(p) == 1 and "could not be handed to Archon" in p[0][1]
+assert fs.sync_clarify(TRIAGE_Q, st) is False and len(answered(c)) == 1 and len(p) == 1 and "did not reach Archon" in p[0][1]
 c, p = harness(comments=[ASK2, cm(11, "ok")], answer_rc=1, asks=[TRIAGE_Q]); assert fs.sync_clarify(TRIAGE_Q, st) is False and c == [] and p == [], "no retry within ten minutes"
 st["tried"].clear(); c, p = harness(comments=[ASK2, cm(11, "ok")]); assert fs.sync_clarify(TRIAGE_Q, st) and p == [], "then it goes through"
 
@@ -151,14 +152,14 @@ for skip in (dict(ANS, withdrawn=True), dict(ANS, by={"declared": "github-issue"
 # --- Announcements
 st = fresh(); c, p = harness(asks=[MERGE_Q, TRIAGE_Q, OTHER_Q], comments=[ASK2]); fs.sync_once(st)
 assert len(p) == 3 and c == [], (len(p), c)
-merge, triage, other = (next(t for _, t in p if k in t) for k in ("Merge PR 9?", "Triage recommends shape", "Split how?"))
+merge, triage, other = (next(t for _, t in p if k in t) for k in ("merge or close", "before it is built", "Split how?"))
 assert "https://github.com/o/r/pull/9" in merge and "https://github.com/o/r/issues/5" in triage and "/console/p/cb/needs-you" in other
-assert "recommended button is `reshape`" in triage and "stays open" in triage and "closes" not in triage
+assert "• Q1? Proposed: A1" in triage and "Why." not in triage, "only the open questions go to Slack"
 c, p = harness(asks=[MERGE_Q, TRIAGE_Q, OTHER_Q], comments=[ASK2]); fs.sync_once(st); assert p == [], "once"
 assert set(json.load(open(fs.STATE_FILE))["announced"]) == {"ask:1", "ask:2", "ask:3"}
 c, p = harness(asks=[OTHER_Q]); fs.sync_once(st); assert st["announced"] == {"ask:3"}, "closed questions are forgotten"
-st = fresh(); c, p = harness(asks=[dict(TRIAGE_Q, recommendation={"option": "drop"}, context="Use a <footer> & more")], comments=[ASK2]); fs.sync_once(st)
-assert "recommended button is `drop`" in p[0][1] and "&lt;footer&gt; &amp; more" in p[0][1] and "<footer>" not in p[0][1]
+st = fresh(); c, p = harness(asks=[dict(TRIAGE_Q, context=fs.QUESTIONS_HEADING + "\n- Use a <footer> & more?")], comments=[ASK2]); fs.sync_once(st)
+assert "&lt;footer&gt; &amp; more" in p[0][1] and "<footer>" not in p[0][1]
 st = fresh(); c, p = harness(asks=[dict(TRIAGE_Q, recommendation=None)], comments=[ASK2]); fs.sync_once(st); assert "recommended button" not in p[0][1]
 st = fresh(); c, p = harness(asks=[TRIAGE_Q], comments=[ASK2, cm(11, "ok")]); fs.sync_once(st)
 assert p == [] and answered(c)[0][0] == "other", "a question answered in the same pass is not announced"
@@ -170,7 +171,7 @@ c, p = harness(asks=[OTHER_Q]); fs.sync_once(st); assert p == [], "a failed post
 st["announce_tried"].clear(); c, p = harness(asks=[OTHER_Q]); fs.sync_once(st); assert len(p) == 1 and st["announced"] == {"ask:3"}
 # A question whose sync fails is still announced, and does not hold back the others.
 st = fresh(); c, p = harness(asks=[MERGE_Q, TRIAGE_Q], comments=[ASK2, cm(11, "ok")], fail_pr=True); fs.sync_once(st)
-assert [x[0] for x in answered(c)] == ["other"] and len(p) == 1 and "Issue #9" in p[0][1] and "needs you" in p[0][1], (answered(c), p)
+assert [x[0] for x in answered(c)] == ["other"] and len(p) == 1 and "r#9" in p[0][1] and "merge or close" in p[0][1], (answered(c), p)
 # A failed reply keeps its notice until the question closes.
 st = fresh(); c, p = harness(asks=[TRIAGE_Q], comments=[ASK2, cm(11, "ok")], answer_rc=1); fs.sync_once(st)
 assert st["announced"] == {"failed:ask:2", "ask:2"}; c, p = harness(asks=[TRIAGE_Q], comments=[ASK2, cm(11, "ok")], answer_rc=1); fs.sync_once(st); assert p == []
@@ -198,11 +199,40 @@ NO_WAKER = {"kind": "no_waker", "ref": "no-waker", "project": None, "continuatio
 ALL = [STOPPED, LOST, LOST_START, LIMIT, PAUSED, NO_WAKER]
 st = fresh(); c, p = harness(asks=ALL); fs.sync_once(st)
 texts = [t for _, t in p]; assert len(p) == 5 and c == [], (len(p), c)
-assert any(t.startswith("*Issue #3 of o/r stopped, and nothing follows*") and "After the stage-build stage." in t and "the build &lt;broke&gt;" in t for t in texts)
+assert any(t.startswith("*<https://github.com/o/r/issues/3|r#3 Add a &lt;footer&gt; / now>* stopped, and nothing follows") and "After stage-build. the build &lt;broke&gt;" in t for t in texts)
+assert all(len(t.split("\n")) <= 3 for t in texts), "a trouble is told in three lines at most"
 lost = [t for t in texts if "lost the process" in t]
 assert any("workflow resume r8 --detach" in t for t in lost) and any("trigger execute q1 --host factory" in t for t in lost)
-assert any("usage limit" in t and "2026-12-10T05:00:00.000Z" in t for t in texts) and any(t.startswith("*The factory has work waiting") for t in texts)
+assert any("usage limit" in t and "2026-12-10T05:00:00.000Z" in t for t in texts) and any(t.startswith("*The factory* has work waiting") for t in texts)
 c, p = harness(asks=ALL); fs.sync_once(st); assert p == []
+
+# --- Slack wording: a few short lines, never the stage's whole context.
+harness()
+LONG = "word " * 200
+SHAPE_Q = dict(TRIAGE_Q, message='Triage recommends "shape" for this item, so nothing is built yet.', recommendation={"option": "reshape", "why": LONG},
+               context=LONG + "\n\nTriage recommends shape: " + LONG + "\n\nThe options triage weighed:\n- shape: " + LONG + "\n\n" + fs.QUESTIONS_HEADING
+               + "\n- Where does it live? Proposed: in the <footer> bar.\n- " + LONG + "\n")
+text = fs.announcement(SHAPE_Q); lines = text.split("\n")
+assert lines[0] == "*<https://github.com/o/r/issues/5|r#5 Add a &lt;footer&gt; / now>*: 2 questions before it is built", lines[0]
+assert lines[1] == "• Where does it live? Proposed: in the &lt;footer&gt; bar." and lines[2].endswith("…") and len(lines[2]) <= fs.SLACK_LINE_LIMIT + 3
+assert len(lines) == 4 and "answer issue 5: ok" in lines[3] and len(text) < 700, (len(lines), len(text))
+MANY = dict(SHAPE_Q, context=fs.QUESTIONS_HEADING + "\n" + "\n".join(f"- Q{n}?" for n in range(8)))
+lines = fs.announcement(MANY).split("\n"); assert lines[0].endswith("8 questions before it is built") and lines[6] == "• and 3 more" and len(lines) == 8
+PARK_Q = dict(TRIAGE_Q, message='Triage recommends "park" for this item, so nothing is built yet.', context=LONG, recommendation={"option": "drop", "why": "It needs a feature that does not exist."})
+lines = fs.announcement(PARK_Q).split("\n")
+assert len(lines) == 3 and "triage recommends `park`" in lines[0] and lines[1] == "It needs a feature that does not exist." and "`drop` ends it" in lines[2]
+lines = fs.announcement(dict(MERGE_Q, context=LONG, recommendation={"option": "land", "why": "Small and green. " + LONG})).split("\n")
+assert lines[0] == "*<https://github.com/o/r/issues/9|r#9 Add a &lt;footer&gt; / now>* is ready: merge or close <https://github.com/o/r/pull/9|PR #9> on GitHub.", lines[0]
+assert len(lines) == 2 and lines[1].startswith("Advice: `land`. Small and green.") and len(lines[1]) < 240
+lines = fs.announcement(dict(OTHER_Q, message=LONG)).split("\n")
+assert len(lines) == 3 and lines[0] == "*task-1* needs your answer (split)" and lines[2] == "<http://127.0.0.1:3000/console/p/cb/needs-you|Answer in Archon>", lines
+# The title is a comfort: without GitHub the number still names the issue.
+fs.TITLES.clear(); real = fs.run_json
+def no_title(args):
+    if args[:3] == ["gh", "issue", "view"]: raise RuntimeError("gh down")
+    return real(args)
+fs.run_json = no_title; assert fs.subject(TRIAGE_Q) == "<https://github.com/o/r/issues/5|r#5>" and fs.TITLES == {}
+assert fs.short("a  b\n c") == "a b c" and fs.short("word " * 100, 30) == "word word word word word word…"
 
 # --- State file written by the earlier version still loads.
 fs.STATE_FILE = os.path.join(tempfile.mkdtemp(), "state.json"); open(fs.STATE_FILE, "w").write('{"announced": ["ask:9"]}')

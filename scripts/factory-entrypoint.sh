@@ -37,6 +37,11 @@ for skill in /opt/factory/skills/*/; do
 done
 chown -R appuser:appuser /home/appuser/.claude/skills
 
+# The factory's writing rule (config/policy/writing.md), as Claude's user-level instructions: every
+# agent of every stage and the chat load them, whatever the project.
+install -o appuser -g appuser -m 0644 /opt/factory/policy/writing.md /home/appuser/.claude/CLAUDE.md \
+  || echo "factory: the writing rule could not be installed" >&2
+
 # The model of each role (config/factory-run-config.yaml), where every start reads it.
 install -o appuser -g appuser -m 0644 /opt/factory/factory-run-config.yaml /.archon/factory-run-config.yaml \
   || echo "factory: the model settings could not be installed, the earlier copy stays" >&2

@@ -25,13 +25,18 @@ an item whose only open detail has one obvious answer in the existing code. Buil
 ## The open questions
 
 - Ask at most five, the ones that decide the most first. Leave smaller details to plan.
-- Each is one question the maintainer can answer in a line, followed by `Proposed:` and the answer
-  you would pick, so that "ok" is a valid reply.
+- Each is one line of at most 20 words: the question, then `Proposed:` and the answer you would pick,
+  so that "ok" is a valid reply. For example: `Where does it live? Proposed: in the existing bottom bar.`
 - Write them in the language the item is written in.
-- In `why`, say in one sentence what is missing, and that the maintainer answers by writing: a comment
-  on the issue in their own words starts triage again with the answers, and "ok" accepts every
-  proposed answer. Choosing `reshape` instead builds nothing and leaves the issue open for them to
-  rewrite.
+
+The maintainer reads your judgment as one comment on the issue, so keep the rest as short as the
+questions (the factory's writing rule applies):
+
+- `summary`: one sentence, at most 20 words, on what the item asks. Do not retell the issue.
+- `why`: one sentence, at most 20 words, on what is missing, then these words: `Reply "ok" or with
+  your changes.` A comment on the issue starts triage again with the answer; explain nothing more.
+- `options`: the two you really weighed, each with `does` and `cost` in at most 10 words.
+- `for_next` is for the planner, not the maintainer: keep it complete.
 
 ## Answers
 

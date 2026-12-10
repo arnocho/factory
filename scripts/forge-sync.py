@@ -85,15 +85,12 @@ QUIET_OUTCOMES = (None, "none", "reshape", "dropped")
 CLOSED_GRACE_SECONDS = 120
 VIA = {"slack": "Slack", "api": "the Archon console", "web": "the Archon console",
        "manage_run": "the chat", "attention_tool": "the chat", "cli": "the command line"}
-SLACK_TEXT_LIMIT = 2500
+# A Slack message is read on a phone: a few lines, each cut at this length.
+SLACK_LINE_LIMIT = 200
+SLACK_QUESTIONS = 5
 # The heading the pack's triage puts before its open questions in an ask's context.
 QUESTIONS_HEADING = "What has to be decided before it can be planned:"
 ANSWER_TEXT_LIMIT = 6000
-# What the buttons Archon recommends on a triage question do, for the owner who wants it built.
-RECOMMENDED = {
-    "reshape": "nothing is built and the issue stays open, waiting for you to rewrite it",
-    "drop": "nothing is built and the item ends",
-}
 # What else waits for the owner without anyone being told, and how the announcement names it.
 # A paused run (`attention` with a run, `awaiting_response`) is left out: Archon's own chat
 # notices cover those.
@@ -275,8 +272,8 @@ def sync_merge(question, state):
             followed = False
         if not followed:  # the question is answered and gone: say that no land stage followed
             tell(state, f"noland:{ref}",
-                 f"*{subject(question)}: merged on GitHub, but no land stage could be started in Archon*\n\n"
-                 f"The steps after a merge did not run. See it in Archon: {console_of(question)}")
+                 f"*{subject(question)}* is merged on GitHub, but the steps after a merge did not start.\n"
+                 f"<{console_of(question)}|See it in Archon>")
         return True
     elif pr["state"] == "CLOSED" and seconds_since(pr.get("closedAt")) >= CLOSED_GRACE_SECONDS:
         tried[ref] = time.time()
@@ -373,8 +370,8 @@ def sync_clarify(question, state):
         # Archon refused it: try again in ten minutes, and say so once instead of failing in silence.
         state["tried"][ref] = time.time()
         tell(state, f"failed:{ref}",
-             f"*{subject(question)}: your reply on the issue could not be handed to Archon*\n\n"
-             f"Answer in Archon instead: {console_of(question)}")
+             f"*{subject(question)}*: your reply on the issue did not reach Archon.\n"
+             f"<{console_of(question)}|Answer in Archon instead>")
         return False
     consumed.extend(c["id"] for c in replies)
     save_state(state)
@@ -402,9 +399,9 @@ def echo_answers(repo, number, posted):
         if marker not in existing:
             given = a.get("answer") or {}
             choice = (a.get("chosen") or {}).get("id") or given.get("decision")
+            picked = f": `{choice}`" if choice and choice != OWN_WORDS else ""
             body = "\n\n".join(filter(None, [
-                f"**Answer given in {VIA.get(a.get('via'), 'Archon')}** to: {a.get('question', '')}",
-                f"Choice: `{choice}`" if choice else "",
+                f"**Answer given in {VIA.get(a.get('via'), 'Archon')}**{picked}",
                 given.get("text") or "",
                 marker,
             ]))
@@ -462,11 +459,36 @@ def plain(text):
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def short(text, limit=SLACK_LINE_LIMIT):
+    """One line of at most `limit` characters, cut at a word."""
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
+
+
+TITLES = {}
+
+
+def issue_title(repo, number):
+    """The issue's title, read once; empty when GitHub does not answer."""
+    if (repo, number) not in TITLES:
+        try:
+            title = run_json(["gh", "issue", "view", str(number), "--repo", repo, "--json", "title"]).get("title")
+            TITLES[(repo, number)] = short(title or "", 80)
+        except Exception:  # the title is a comfort: the number alone still names the issue
+            return ""
+    return TITLES[(repo, number)]
+
+
 def subject(item):
+    """How a Slack message names the item: a link to its issue, as `project#12 Its title`."""
     issue = issue_of(item)
-    if issue:
-        return f"Issue #{issue[1]} of {issue[0]}"
-    return (item.get("item") or {}).get("key") or "The factory"
+    if not issue:
+        return (item.get("item") or {}).get("key") or "The factory"
+    repo, number = issue
+    name = f"{repo.split('/')[-1]}#{number} {issue_title(repo, number)}".strip()
+    return f"<https://github.com/{repo}/issues/{number}|{plain(name).replace('|', '/')}>"
 
 
 def console_of(item):
@@ -478,54 +500,67 @@ def trouble_announcement(item):
     """The Slack text of something that waits for the owner and is not a question."""
     kind = item["kind"]
     run = item.get("run") or {}
+    stage = run.get("workflow", "").split(":")[-1] or "run"
     lines = []
     if kind == "stopped":
         stopped = item.get("stoppedIn") or {}
-        stage = stopped.get("workflow", "").split(":")[-1]
-        lines.append(f"After the {stage} stage" + (f" ({stopped['outcome']})." if stopped.get("outcome") else "."))
-        lines.append(plain((item.get("summary") or "").strip()))
-        lines.append(plain(((item.get("failed") or {}).get("error") or "").strip()[:500]))
+        after = stopped.get("workflow", "").split(":")[-1]
+        outcome = f" ({stopped['outcome']})" if stopped.get("outcome") else ""
+        detail = ((item.get("failed") or {}).get("error") or item.get("summary") or "").strip()
+        lines.append(plain(short(f"After {after}{outcome}. {detail}")))
     elif kind == "owner_lost":
         start = item.get("start") or {}
         command = (f"trigger execute {start['requestId']} --host {start['hostId']}" if start
                    else f"workflow resume {run.get('id', '<run id>')} --detach")
-        lines.append(f"The {run.get('workflow', '').split(':')[-1] or 'run'} stage was cut, usually by a restart. "
-                     f"Take it up again with: `scripts/factory cli {command}`")
+        lines.append(f"The {stage} stage was cut, usually by a restart. Resume: `scripts/factory cli {command}`")
     elif kind == "usage_limit":
-        lines.append(f"The {run.get('workflow', '').split(':')[-1] or 'run'} stage waits until {item.get('resetAt', 'the reset')}.")
-    lines.append(f"See it in Archon: {console_of(item)}")
-    return "\n\n".join(filter(None, [f"*{subject(item)} {TROUBLES[kind]}*", *lines]))
+        lines.append(f"The {stage} stage waits until {item.get('resetAt', 'the reset')}.")
+    lines.append(f"<{console_of(item)}|See it in Archon>")
+    return "\n".join(filter(None, [f"*{subject(item)}* {TROUBLES[kind]}", *lines]))
+
+
+def open_questions(question):
+    """The lines triage asks the maintainer to settle, without the rest of its context."""
+    context = question.get("context") or ""
+    at = context.find(QUESTIONS_HEADING)
+    if at < 0:
+        return []
+    lines = [line.strip().lstrip("-•* ").strip() for line in context[at + len(QUESTIONS_HEADING):].split("\n")]
+    return [line for line in lines if line]
 
 
 def announcement(question):
-    """The Slack text of one open question: what is asked, and where to answer."""
+    """The Slack text of one open question, in a few lines: what is asked, and where to answer."""
     issue = issue_of(question)
     stage = (question.get("askedIn") or {}).get("workflow", "").split(":")[-1] or "a stage"
-    title = subject(question)
-    context = (question.get("context") or "").strip()
-    if len(context) > SLACK_TEXT_LIMIT:
-        context = context[:SLACK_TEXT_LIMIT].rstrip() + " […]"
-    console = console_of(question)
+    name = subject(question)
+    recommendation = question.get("recommendation") or {}
     if asked_in(question, MERGE_QUESTIONS):
         change = (asking_inputs(question) or {}).get("change", "").strip()
-        where = (f"Merge or close the pull request on GitHub and the factory records it: {change}"
-                 if change else f"Answer in Archon: {console}")
-    elif asked_in(question, CLARIFY_QUESTIONS) and issue:
-        where = (f"Answer in a comment on the issue, in your own words (\"ok\" accepts the proposed answers): "
-                 f"https://github.com/{issue[0]}/issues/{issue[1]}\n"
-                 f"Or here: mention the bot with your answer, for example `answer issue {issue[1]}: ok`.")
-        recommended = (question.get("recommendation") or {}).get("option")
-        if recommended in RECOMMENDED:
-            where += (f"\nIn the Archon console the recommended button is `{recommended}`: "
-                      f"{RECOMMENDED[recommended]}. To get it built, answer in words.")
-    else:
-        where = f"Answer in Archon: {console}"
-    return "\n\n".join(filter(None, [
-        f"*{title} needs your answer* ({stage})",
-        plain((question.get("message") or "").strip()),
-        plain(context),
-        where,
-    ]))
+        if not change:
+            return f"*{name}* is ready to merge.\n<{console_of(question)}|Answer in Archon>"
+        pull = PULL_REQUEST.match(change)
+        link = f"<{change}|PR #{pull.group(2)}>" if pull else change
+        advice = (f"\nAdvice: `{recommendation['option']}`. {plain(short(recommendation.get('why')))}"
+                  if recommendation.get("option") else "")
+        return f"*{name}* is ready: merge or close {link} on GitHub.{advice}"
+    if asked_in(question, CLARIFY_QUESTIONS) and issue:
+        asked = open_questions(question)
+        how = f"Reply on the issue (\"ok\" accepts all), or mention me here: `answer issue {issue[1]}: ok`"
+        if asked:
+            more = [f"• and {len(asked) - SLACK_QUESTIONS} more"] if len(asked) > SLACK_QUESTIONS else []
+            return "\n".join([
+                f"*{name}*: {len(asked)} question{'s' if len(asked) > 1 else ''} before it is built",
+                *[f"• {plain(short(line))}" for line in asked[:SLACK_QUESTIONS]], *more, how])
+        verb = re.search(r'recommends "([a-z-]+)"', question.get("message") or "")
+        return "\n".join(filter(None, [
+            f"*{name}*: triage recommends `{verb.group(1) if verb else 'not building it'}`, nothing is built yet",
+            plain(short(recommendation.get("why"))),
+            f"Reply on the issue in your own words (`drop` ends it), or mention me here: `answer issue {issue[1]}: …`"]))
+    return "\n".join(filter(None, [
+        f"*{name}* needs your answer ({stage})",
+        plain(short(question.get("message"))),
+        f"<{console_of(question)}|Answer in Archon>"]))
 
 
 def load_state():
@@ -577,7 +612,7 @@ def announce(question, state):
     try:
         text = announcement(question) if is_ask(question) else trouble_announcement(question)
     except Exception:  # what the text reads could not be fetched: the short form still tells
-        text = f"*{subject(question)} needs you*\n\nSee it in Archon: {console_of(question)}"
+        text = f"*{subject(question)}* needs you\n<{console_of(question)}|See it in Archon>"
     tell(state, ref, text)
 
 

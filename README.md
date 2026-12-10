@@ -89,6 +89,17 @@ A vague ticket gets questions before anyone builds it.
 The sync has offline tests, with every outside call replaced:
 `python3 -I tests/test_forge_sync.py scripts/forge-sync.py`.
 
+## Short messages
+
+What the factory writes for a person stays short. `config/policy/writing.md` is installed at every start
+as Claude's user-level instructions (`~/.claude/CLAUDE.md` in the container), which every agent of every
+stage and the chat load, whatever the project: a question is one sentence, a list item one line, a comment
+six lines at most. What one stage writes for the next (a plan, findings) stays complete. The Slack
+messages of `scripts/forge-sync.py` are a few lines: the open questions only, and where to answer.
+
+Archon's own frame around a question on the issue (the list of options and the command to answer) is
+fixed in Archon 0.18.0 and is not shortened here.
+
 ## Rules
 
 - An issue runs only when its owner adds the `factory` label.
