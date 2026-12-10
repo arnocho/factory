@@ -79,6 +79,9 @@ A vague ticket gets questions before anyone builds it.
 - **From Slack.** `@factory add a stylish homepage` gets the same questions in the thread, then a draft
   issue. On your go, the bot creates the issue with the `factory` label and the pipeline starts.
 
+The sync has offline tests, with every outside call replaced:
+`python3 -I tests/test_forge_sync.py scripts/forge-sync.py`.
+
 ## Rules
 
 - An issue runs only when its owner adds the `factory` label.

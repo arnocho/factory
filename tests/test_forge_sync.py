@@ -1,0 +1,211 @@
+"""Offline cases for scripts/forge-sync.py: every outside call is replaced. Run: python3 -I tests/test_forge_sync.py scripts/forge-sync.py"""
+import importlib.util, json, os, sys, tempfile, types
+from datetime import datetime, timedelta, timezone
+os.environ["GITHUB_ALLOWED_USERS"] = "the-owner"
+os.environ["SLACK_BOT_TOKEN"] = "test-token-not-real"
+spec = importlib.util.spec_from_file_location("fs", sys.argv[1]); fs = importlib.util.module_from_spec(spec); spec.loader.exec_module(fs)
+LOGS = []
+fs.time.sleep, fs.log = (lambda s: None), (lambda **k: LOGS.append(k))
+PROJECTS = {"projects": [{"key": "o/r", "default_cwd": "/src", "repository_url": "https://github.com/o/r.git"}]}
+NOW = datetime.now(timezone.utc)
+OLD, RECENT = (NOW - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def harness(pr_state="OPEN", runs=None, comments=(), answers=(), in_work=(), asks=(), slack_ok=True,
+            answer_rc=0, answer_reply=None, closed_at=OLD, fail_pr=False, fail_runs_for=(), land_rc=0, comment_rc=0):
+    calls, pings = [], []
+    def run_json(args):
+        if args[:3] == ["gh", "pr", "view"]:
+            if fail_pr: raise RuntimeError("gh down")
+            return {"state": pr_state, "mergedAt": "T", "mergedBy": {"login": "me"}, "closedAt": closed_at}
+        if args[:3] == ["gh", "issue", "list"]: return [{"number": int(n)} for n in in_work]
+        if "attention" in args: return {"items": list(asks)}
+        if "get" in args: return {"metadata": {"inputs": {"change": "https://github.com/o/r/pull/9", "item": "I", "land_on": "main"},
+                                               "asks_result": json.dumps({"noticed": [{"what": "N1"}], "change": "x"})}}
+        if "project" in args: return PROJECTS
+        if "runs" in args:
+            key = args[args.index("--item") + 1]
+            if key in fail_runs_for: raise RuntimeError("not_found")
+            return {"runs": [], "queued": [], "held": [], "answers": list(answers), **(runs or {})}
+        raise AssertionError(args)
+    def run(args, **kw):
+        if args[:2] == ["gh", "api"]:
+            return types.SimpleNamespace(returncode=0, stdout="\n".join(json.dumps(c, ensure_ascii=False) for c in comments), stderr="")
+        files = {}
+        for i, a in enumerate(args):
+            if a == "--input-file":
+                name, path = args[i + 1].split("=", 1); files[name] = open(path).read()
+        calls.append({"args": args, "input": kw.get("input"), "files": files})
+        if "answer" in args:
+            return types.SimpleNamespace(returncode=answer_rc, stdout=json.dumps(answer_reply or {"ok": True, "settled": True}, indent=2) + "\n" if answer_rc == 0 else "",
+                                         stderr="" if answer_rc == 0 else "Error parsing arguments")
+        if "--detach" in args: return types.SimpleNamespace(returncode=land_rc, stdout="ok", stderr="")
+        if args[:3] == ["gh", "issue", "comment"]: return types.SimpleNamespace(returncode=comment_rc, stdout="ok", stderr="")
+        return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
+    def slack_post(channel, text):
+        pings.append((channel, text)); return slack_ok, "" if slack_ok else "channel_not_found"
+    fs.run_json, fs.subprocess.run, fs.slack_post, fs.slack_channel = run_json, run, slack_post, (lambda: "C1")
+    return calls, pings
+
+def fresh():
+    fs.STATE_FILE = os.path.join(tempfile.mkdtemp(), "state.json")
+    return {"tried": {}, "posted": set(), "announce_tried": {}, **fs.load_state()}
+
+def answered(calls):
+    out = []
+    for c in calls:
+        a = c["args"]
+        if "answer" in a:
+            text = [x for x in a if x.startswith("--text=")]
+            assert len(text) == 1 and "--text" not in a and "--json" in a, a
+            out.append((a[a.index("--choose") + 1], text[0][len("--text="):], a[a.index("--as") + 1]))
+    return out
+
+def started_land(calls): return [c for c in calls if "--detach" in c["args"]]
+
+P = {"key": "o/r", "codebaseId": "cb"}
+MERGE_Q = {"ref": "ask:1", "item": {"key": "issue-9"}, "project": P, "message": "Merge PR 9?",
+           "askedIn": {"runId": "r1", "workflow": "x:landgate"}, "pausedAt": "2026-12-09T21:00:00.000Z"}
+TRIAGE_Q = {"ref": "ask:2", "item": {"key": "issue-5"}, "project": P, "message": "Triage recommends shape",
+            "context": "Why.\n\nWhat has to be decided before it can be planned:\n- Q1? Proposed: A1", "askedIn": {"runId": "r2", "workflow": "x:triage"},
+            "recommendation": {"option": "reshape", "why": "w"}, "pausedAt": "2026-12-09T21:00:00.000Z"}
+OTHER_Q = {"ref": "ask:3", "item": {"key": "task-1"}, "project": P, "message": "Split how?",
+           "askedIn": {"runId": "r3", "workflow": "x:split"}, "pausedAt": None}
+def cm(i, body, login="the-owner", at="2026-12-09T21:05:00Z"): return {"id": i, "created_at": at, "body": body, "login": login}
+ASK2 = cm(10, "<!-- archon-item-ask: 2 -->\n**Archon** has a question", at="2026-12-09T21:00:20Z")
+
+# --- Merges
+c, _ = harness("MERGED", runs={"runs": [{"workflow": fs.LAND, "startedAt": "9999"}]}); assert fs.sync_merge(MERGE_Q, fresh()) and [x[0] for x in answered(c)] == ["land"] and not started_land(c)
+c, _ = harness("MERGED"); assert fs.sync_merge(MERGE_Q, fresh())
+s = started_land(c); assert len(s) == 1 and json.loads(s[0]["files"]["noticed"]) == [{"what": "N1"}] and s[0]["files"]["change"].endswith("/pull/9") and s[0]["files"]["land_on"] == "main", s
+c, _ = harness("MERGED", runs={"runs": [{"workflow": fs.LAND, "startedAt": "9999"}]}, answer_reply={"ok": True, "notStarted": [{"reason": "checkout"}]})
+assert fs.sync_merge(MERGE_Q, fresh()) and len(started_land(c)) == 1, "a refused next stage starts land at once"
+c, _ = harness("MERGED", runs={"queued": [{"workflow": fs.LAND + "gate"}, {"workflow": "x:landed"}]}); fs.sync_merge(MERGE_Q, fresh()); assert len(started_land(c)) == 1, "landgate or landed in the queue is not land"
+for where in ("queued", "held"):
+    c, _ = harness("MERGED", runs={where: [{"workflow": fs.LAND}]}); fs.sync_merge(MERGE_Q, fresh()); assert not started_land(c), where
+c, _ = harness("MERGED", answer_rc=1); assert fs.sync_merge(MERGE_Q, fresh()) is False and not started_land(c)
+c, _ = harness("CLOSED"); assert fs.sync_merge(MERGE_Q, fresh()) and [x[0] for x in answered(c)] == ["drop"]
+c, _ = harness("CLOSED", closed_at=RECENT); assert fs.sync_merge(MERGE_Q, fresh()) is False and c == [], "closed a moment ago may be reopened"
+c, _ = harness("OPEN"); assert fs.sync_merge(MERGE_Q, fresh()) is False and c == []
+c, p = harness("MERGED", land_rc=1); assert fs.sync_merge(MERGE_Q, fresh()) and len(p) == 1 and "no land stage could be started" in p[0][1], "a land that did not start is told"
+c, p = harness("MERGED"); assert fs.sync_merge(MERGE_Q, fresh()) and p == []
+
+# --- Issue reply -> answer
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "Ok pour tout, mais en bleu.")]); assert fs.sync_clarify(TRIAGE_Q, st)
+a = answered(c)
+assert len(a) == 1 and a[0][0] == "other" and a[0][2] == "github-issue", a
+assert a[0][1].startswith("Ok pour tout, mais en bleu.") and a[0][1].endswith("- Q1? Proposed: A1") and "Why." not in a[0][1], a
+assert json.load(open(fs.STATE_FILE))["consumed"] == {"o/r#5": [11]}
+c, _ = harness(comments=[ASK2, cm(11, "Ok pour tout, mais en bleu.")]); assert fs.sync_clarify(TRIAGE_Q, st) is False and c == [], "a comment is sent once"
+st2 = {"tried": {}, "watched": set(), "posted": set(), "announce_tried": {}, **fs.load_state()}
+c, _ = harness(comments=[ASK2, cm(11, "Ok pour tout, mais en bleu.")]); assert fs.sync_clarify(TRIAGE_Q, st2) is False and c == [], "also after a restart"
+ASK7 = cm(20, "<!-- archon-item-ask: 7 -->", at="2026-12-09T21:10:00Z"); Q7 = dict(TRIAGE_Q, ref="ask:7")
+c, _ = harness(comments=[ASK2, cm(11, "Ok pour tout, mais en bleu."), cm(12, "Et au-dessus de la barre."), ASK7]); assert fs.sync_clarify(Q7, st) is False and c == [], "a comment written before a question never answers it"
+c, _ = harness(comments=[ASK2, cm(11, "ok"), cm(12, "note"), ASK7, cm(21, "oui")]); assert fs.sync_clarify(Q7, fresh()) and answered(c)[0][1].startswith("oui"), "even with an empty record of sent comments"
+
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "- 1. ok\n- 2. bleu")]); assert fs.sync_clarify(TRIAGE_Q, st) and answered(c)[0][1].startswith("- 1. ok")
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "drop"), cm(12, "no wait, build it")]); assert fs.sync_clarify(TRIAGE_Q, st) and answered(c)[0][0] == "other" and "drop" in answered(c)[0][1]
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "let me think"), cm(12, "drop")]); assert fs.sync_clarify(TRIAGE_Q, st) and answered(c)[0][0] == "drop", "the newest reply decides"
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "ok fine")]); assert fs.sync_clarify(TRIAGE_Q, st), "a line separator inside a comment does not break the reading"
+for body, want in [("Drop the border, keep the rest", "other"), ("drop", "drop"), ("Build\n\nwith three links", "build"), ("reshape.", "reshape"),
+                   ("build it with three links", "other"), ("ok", "other"), ("**split**", "split")]:
+    st = fresh(); c, _ = harness(comments=[ASK2, cm(11, body)]); assert fs.sync_clarify(TRIAGE_Q, st) and answered(c)[0][0] == want, (body, answered(c))
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "drop")]); fs.sync_clarify(TRIAGE_Q, st); assert answered(c)[0][1] == "drop", "an option reply carries no question list"
+
+st = fresh(); c, _ = harness(comments=[cm(9, "detail written before the question"), ASK2]); assert fs.sync_clarify(TRIAGE_Q, st) is False and c == []
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "ok", login="stranger"), cm(12, "<!-- archon-item-status -->\nstage table"), cm(13, "<!-- factory-answer: ask:1 -->"), cm(14, "<!-- software-factory:order-done -->\nOrdered.")])
+assert fs.sync_clarify(TRIAGE_Q, st) is False and c == [], "strangers and the factory's own comments never answer"
+st = fresh(); c, _ = harness(comments=[cm(8, "<!-- archon-item-ask: 2 -->", login="stranger"), cm(9, "old owner note"), ASK2])
+assert fs.sync_clarify(TRIAGE_Q, st) is False, "a stranger's fake question comment does not move the start"
+st = fresh(); c, _ = harness(comments=[ASK2, cm(11, "Use <footer> <!-- like this --> please")]); assert fs.sync_clarify(TRIAGE_Q, st), "an owner comment with an HTML comment still counts"
+st = fresh(); c, _ = harness(comments=[cm(11, "ok", at="2026-12-09T20:00:00Z")]); assert fs.sync_clarify(TRIAGE_Q, st) is False, "no tracker comment: older than the question"
+st = fresh(); c, _ = harness(comments=[cm(11, "ok", at="2026-12-09T21:05:00Z")]); assert fs.sync_clarify(TRIAGE_Q, st), "no tracker comment: newer than the question"
+YOUNG = dict(TRIAGE_Q, pausedAt=RECENT)
+st = fresh(); c, _ = harness(comments=[cm(11, "ok", at="2099-01-01T00:00:00Z")]); assert fs.sync_clarify(YOUNG, st) is False and c == [], "the tracker has not posted the question yet: wait"
+assert json.load(open(fs.STATE_FILE))["watched"] == [["o/r", "5"]], "watched issues are kept across restarts"
+
+# A refused answer: told once in Slack, retried after ten minutes, the comment stays unsent.
+st = fresh(); c, p = harness(comments=[ASK2, cm(11, "ok")], answer_rc=1, asks=[TRIAGE_Q])
+assert fs.sync_clarify(TRIAGE_Q, st) is False and len(answered(c)) == 1 and len(p) == 1 and "could not be handed to Archon" in p[0][1]
+c, p = harness(comments=[ASK2, cm(11, "ok")], answer_rc=1, asks=[TRIAGE_Q]); assert fs.sync_clarify(TRIAGE_Q, st) is False and c == [] and p == [], "no retry within ten minutes"
+st["tried"].clear(); c, p = harness(comments=[ASK2, cm(11, "ok")]); assert fs.sync_clarify(TRIAGE_Q, st) and p == [], "then it goes through"
+
+st = fresh(); c, p = harness(comments=[ASK2, cm(11, "ok")], answer_rc=1, asks=[])
+assert fs.sync_clarify(TRIAGE_Q, st) is True and p == [], "answered elsewhere in the same minute is not a failure"
+
+# with_questions
+assert fs.with_questions({"context": "no heading here"}, "ok").endswith("no heading here") and any(l.get("event") == "questions_heading_missing" for l in LOGS)
+assert fs.with_questions({"context": ""}, "ok") == "ok"
+assert len(fs.with_questions({"context": fs.QUESTIONS_HEADING + "\n" + "x" * 9000}, "ok")) == fs.ANSWER_TEXT_LIMIT
+
+# --- Echo
+ANS = {"kind": "ask", "ref": "ask:2", "question": "Q?", "via": "slack", "by": {"userId": "U1"}, "chosen": {"id": "other"}, "answer": {"text": "blue"}}
+posted = set(); c, _ = harness(answers=[ANS]); assert fs.echo_answers("o/r", "5", posted) is True
+c2, _ = harness(answers=[ANS], comment_rc=1); assert fs.echo_answers("o/r", "5", set()) is False, "a copy that failed is reported"
+assert len(c) == 1 and "<!-- factory-answer: ask:2 -->" in c[0]["input"] and "Slack" in c[0]["input"] and posted == {"ask:2"}
+c, _ = harness(answers=[ANS]); fs.echo_answers("o/r", "5", posted); assert c == []
+c, _ = harness(answers=[ANS], comments=[cm(1, "<!-- factory-answer: ask:2 -->")]); fs.echo_answers("o/r", "5", set()); assert c == [], "already on the issue"
+c, _ = harness(answers=[ANS], comments=[cm(1, "<!-- factory-answer: ask:2 -->", login="stranger")]); fs.echo_answers("o/r", "5", set()); assert len(c) == 1, "a stranger's marker hides nothing"
+for skip in (dict(ANS, withdrawn=True), dict(ANS, by={"declared": "github-issue"}), dict(ANS, by={"declared": "forge-sync"})):
+    c, _ = harness(answers=[skip]); fs.echo_answers("o/r", "5", set()); assert c == []
+
+# --- Announcements
+st = fresh(); c, p = harness(asks=[MERGE_Q, TRIAGE_Q, OTHER_Q], comments=[ASK2]); fs.sync_once(st)
+assert len(p) == 3 and c == [], (len(p), c)
+merge, triage, other = (next(t for _, t in p if k in t) for k in ("Merge PR 9?", "Triage recommends shape", "Split how?"))
+assert "https://github.com/o/r/pull/9" in merge and "https://github.com/o/r/issues/5" in triage and "/console/p/cb/needs-you" in other
+assert "recommended button is `reshape`" in triage and "stays open" in triage and "closes" not in triage
+c, p = harness(asks=[MERGE_Q, TRIAGE_Q, OTHER_Q], comments=[ASK2]); fs.sync_once(st); assert p == [], "once"
+assert set(json.load(open(fs.STATE_FILE))["announced"]) == {"ask:1", "ask:2", "ask:3"}
+c, p = harness(asks=[OTHER_Q]); fs.sync_once(st); assert st["announced"] == {"ask:3"}, "closed questions are forgotten"
+st = fresh(); c, p = harness(asks=[dict(TRIAGE_Q, recommendation={"option": "drop"}, context="Use a <footer> & more")], comments=[ASK2]); fs.sync_once(st)
+assert "recommended button is `drop`" in p[0][1] and "&lt;footer&gt; &amp; more" in p[0][1] and "<footer>" not in p[0][1]
+st = fresh(); c, p = harness(asks=[dict(TRIAGE_Q, recommendation=None)], comments=[ASK2]); fs.sync_once(st); assert "recommended button" not in p[0][1]
+st = fresh(); c, p = harness(asks=[TRIAGE_Q], comments=[ASK2, cm(11, "ok")]); fs.sync_once(st)
+assert p == [] and answered(c)[0][0] == "other", "a question answered in the same pass is not announced"
+assert st["watched"] == {("o/r", "5")}; c, p = harness(asks=[]); fs.sync_once(st); assert st["watched"] == set(), "an issue with no open question is no longer watched"
+st = fresh(); st["watched"] = {("o/r", "5")}; c, p = harness(asks=[], answers=[ANS], comment_rc=1); fs.sync_once(st); assert st["watched"] == {("o/r", "5")}, "kept while its answer is not copied"
+c, p = harness(asks=[], answers=[ANS]); fs.sync_once(st); assert st["watched"] == set() and json.load(open(fs.STATE_FILE))["watched"] == []
+st = fresh(); c, p = harness(asks=[OTHER_Q], slack_ok=False); fs.sync_once(st); assert len(p) == 1 and st["announced"] == set()
+c, p = harness(asks=[OTHER_Q]); fs.sync_once(st); assert p == [], "a failed post waits ten minutes"
+st["announce_tried"].clear(); c, p = harness(asks=[OTHER_Q]); fs.sync_once(st); assert len(p) == 1 and st["announced"] == {"ask:3"}
+# A question whose sync fails is still announced, and does not hold back the others.
+st = fresh(); c, p = harness(asks=[MERGE_Q, TRIAGE_Q], comments=[ASK2, cm(11, "ok")], fail_pr=True); fs.sync_once(st)
+assert [x[0] for x in answered(c)] == ["other"] and len(p) == 1 and "Issue #9" in p[0][1] and "needs you" in p[0][1], (answered(c), p)
+# A failed reply keeps its notice until the question closes.
+st = fresh(); c, p = harness(asks=[TRIAGE_Q], comments=[ASK2, cm(11, "ok")], answer_rc=1); fs.sync_once(st)
+assert st["announced"] == {"failed:ask:2", "ask:2"}; c, p = harness(asks=[TRIAGE_Q], comments=[ASK2, cm(11, "ok")], answer_rc=1); fs.sync_once(st); assert p == []
+c, p = harness(asks=[]); fs.sync_once(st); assert st["announced"] == set()
+# One issue whose record fails does not stop the echo of the others.
+st = fresh(); c, p = harness(asks=[], in_work=["5", "6"], answers=[ANS], fail_runs_for=("issue-5",)); fs.sync_once(st)
+assert len([x for x in c if x["args"][:3] == ["gh", "issue", "comment"]]) == 1 and any(l.get("event") == "echo_failed" for l in LOGS)
+
+# --- Troubles: announced once; a paused run is left to Archon's own notices.
+STOPPED = {"kind": "stopped", "ref": "stopped:r9", "item": {"key": "issue-3"}, "project": P,
+           "stoppedIn": {"runId": "r9", "workflow": "x:stage-build", "outcome": None}, "summary": None, "pausedAt": None,
+           "failed": {"error": "the build <broke>"}}
+ENDED = [dict(STOPPED, ref="stopped:e1", failed=None, stoppedIn={"runId": "e1", "workflow": "x:discoveries", "outcome": None}),
+         dict(STOPPED, ref="stopped:e2", failed=None, stoppedIn={"runId": "e2", "workflow": "x:close", "outcome": "reshape"}),
+         dict(STOPPED, ref="stopped:e3", failed=None, stoppedIn={"runId": "e3", "workflow": "x:landed", "outcome": "none"})]
+LOUD = [dict(STOPPED, ref="stopped:l1", stoppedIn={"runId": "l1", "workflow": "x:discoveries", "outcome": None}),
+        dict(STOPPED, ref="stopped:l2", failed=None, stoppedIn={"runId": "l2", "workflow": "x:landed", "outcome": "broken"}),
+        dict(STOPPED, ref="stopped:l3", failed=None, stoppedIn={"runId": "l3", "workflow": "x:plan", "outcome": None})]
+st = fresh(); c, p = harness(asks=ENDED + LOUD); fs.sync_once(st); assert len(p) == 3 and st["announced"] == {"stopped:l1", "stopped:l2", "stopped:l3"}, "an ended ticket is not a trouble"
+LOST = {"kind": "owner_lost", "ref": "lost:r8", "item": {"key": "issue-4"}, "project": P, "run": {"id": "r8", "workflow": "x:stage-build"}, "observedStatus": "running"}
+LOST_START = dict(LOST, ref="lost:q1", start={"requestId": "q1", "hostId": "factory"})
+LIMIT = {"kind": "usage_limit", "ref": "limit:r7", "item": {"key": "issue-4"}, "project": P, "run": {"id": "r7", "workflow": "x:plan"}, "resetAt": "2026-12-10T05:00:00.000Z"}
+PAUSED = {"kind": "awaiting_response", "ref": "run:r6", "item": {"key": "issue-4"}, "project": P, "message": "Approve?"}
+NO_WAKER = {"kind": "no_waker", "ref": "no-waker", "project": None, "continuations": [{"runId": "r1", "workflow": "x:plan", "project": None}]}
+ALL = [STOPPED, LOST, LOST_START, LIMIT, PAUSED, NO_WAKER]
+st = fresh(); c, p = harness(asks=ALL); fs.sync_once(st)
+texts = [t for _, t in p]; assert len(p) == 5 and c == [], (len(p), c)
+assert any(t.startswith("*Issue #3 of o/r stopped, and nothing follows*") and "After the stage-build stage." in t and "the build &lt;broke&gt;" in t for t in texts)
+lost = [t for t in texts if "lost the process" in t]
+assert any("workflow resume r8 --detach" in t for t in lost) and any("trigger execute q1 --host factory" in t for t in lost)
+assert any("usage limit" in t and "2026-12-10T05:00:00.000Z" in t for t in texts) and any(t.startswith("*The factory has work waiting") for t in texts)
+c, p = harness(asks=ALL); fs.sync_once(st); assert p == []
+
+# --- State file written by the earlier version still loads.
+fs.STATE_FILE = os.path.join(tempfile.mkdtemp(), "state.json"); open(fs.STATE_FILE, "w").write('{"announced": ["ask:9"]}')
+assert fs.load_state() == {"announced": {"ask:9"}, "consumed": {}, "watched": set()}
+assert "test-token-not-real" not in json.dumps(LOGS, default=str)
+print("all cases pass")
