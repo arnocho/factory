@@ -29,8 +29,8 @@ RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent --
 # The factory's own chat skills (the request interview); the entrypoint installs them into
 # Claude's home, which is a volume, at every start.
 COPY config/skills /opt/factory/skills
-# The factory's rules for every project (the triage bar, the land policy); scripts/apply-policies.py
-# points each project's triage and landing stages at them.
+# The factory's rules for every project (the triage bar, the land policy, the rulings);
+# scripts/apply-policies.py points each project's stages at them.
 COPY config/policy /opt/factory/policy
 # The model of each of the factory's roles; the entrypoint installs it into the data volume,
 # where the starts read it, at every start.

@@ -2,7 +2,14 @@
 """Hold every project to the factory's own rules, without a file in each project's repository.
 
 The pack reads each rule from a setting: `triage_policy` for triage, `land_policy` for the land gate,
-the land stage and the landed check, and `land_gate` for whether the gate acts on the land policy.
+the land stage and the landed check, `land_gate` for whether the gate acts on the land policy, and
+one policy setting for each other stage (plan, split, build, review, the test check, the product
+review, the host round). A stage also reads the file `rulings.md` beside the policy it was given:
+the answers already given, which it does not ask again.
+
+The factory's file takes the setting's place: a policy a project names for the same stage in its
+own settings file is no longer the one the stage is given. config/policy/common.md, the file for
+the stages with no rule of the factory's own, tells the stage to read the project's too.
 Archon takes a setting from the project's repository (`.archon/packs/<pack>.yaml`) or from the inputs
 a start supplies, and the inputs win. So this script writes the factory's rules into the inputs of
 every binding that starts one of those stages, for every project registered here.
@@ -35,7 +42,20 @@ DOCUMENTS = {
     "landgate": {"land_policy": f"{POLICY_DIR}/land.md"},
     "land": {"land_policy": f"{POLICY_DIR}/land.md"},
     "landed": {"land_policy": f"{POLICY_DIR}/land.md"},
+    # The stages with no policy of their own here get the common one, so that each of them has a
+    # policy file in config/policy/ and finds the factory's rulings (rulings.md) beside it. The
+    # stage-* workflows hand each setting on to the stage they include (build; review, the test
+    # check, the product review; the host round).
+    "plan": {"plan_policy": f"{POLICY_DIR}/common.md"},
+    "split": {"split_policy": f"{POLICY_DIR}/common.md"},
+    "stage-build": {"build_policy": f"{POLICY_DIR}/common.md"},
+    "stage-check": {"review_policy": f"{POLICY_DIR}/common.md", "test_policy": f"{POLICY_DIR}/common.md",
+                    "product_policy": f"{POLICY_DIR}/common.md"},
+    "stage-host": {"host_policy": f"{POLICY_DIR}/common.md"},
+    "inspect": {"review_policy": f"{POLICY_DIR}/common.md", "test_policy": f"{POLICY_DIR}/common.md"},
 }
+# The answers already given, which a stage looks for beside the policy it was given.
+RULINGS = f"{POLICY_DIR}/rulings.md"
 
 
 def land_gate():
@@ -97,6 +117,9 @@ def main():
         print(f"factory: policy file missing, only the land gate's switch is applied: {', '.join(missing)}",
               file=sys.stderr)
     changed, skipped = apply(documents=not missing)
+    if not os.path.isfile(RULINGS):
+        print(f"factory: the rulings are missing, no stage will read them: {RULINGS}", file=sys.stderr)
+        missing.append(RULINGS)
     for line in skipped:
         print(f"factory: binding left as it is, it could not be read or written: {line}", file=sys.stderr)
     print(f"factory: policies applied to {len(changed)} binding(s), land gate: {land_gate()}", file=sys.stderr)

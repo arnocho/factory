@@ -52,8 +52,8 @@ from.
 
 `config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan and the
 code review and the land gate, Sonnet for the rest. It ships in the image and is installed at every
-start: change it, then run `scripts/factory build`. Archon runs at most two runs at once
-(`concurrency: runs: 2`) and its chat answers with Sonnet (`assistants: claude: model: sonnet`); both are
+start: change it, then run `scripts/factory build`. Archon runs at most four runs at once
+(`concurrency: runs: 4`) and its chat answers with Sonnet (`assistants: claude: model: sonnet`); both are
 in `/.archon/config.yaml`, which lives in the data volume only and is read when Archon starts.
 
 ## The live app
@@ -136,6 +136,23 @@ old value stays (`FORCE=1 scripts/factory build` applies it at once and cuts tha
 `scripts/apply-policies.py` writes the switch and the policy into the bindings of the land gate, the land
 stage and the landed check at every start, where they win over a project's own settings file. Its
 offline tests: `python3 -I tests/test_apply_policies.py scripts/apply-policies.py`.
+
+## Rulings
+
+`config/policy/rulings.md` holds the answers the owner has already given, the same for every project: one
+entry per question, with the answer. A stage reads it before it asks or raises a finding, and does not
+ask again what a ruling answers. Add an entry when the factory asks the same thing twice, then run
+`scripts/factory build`.
+
+A stage looks for that file beside the policy it was given. So every stage is given one from
+`config/policy/`: triage and the landing stages have their own, and plan, split, build, review, the test
+check, the product review and the host round get `common.md`, which adds no rule and points to the
+rulings. To hold one of those stages to more in every project, write its policy there and name it in
+`scripts/apply-policies.py`.
+
+The factory's file takes the setting's place: a policy a project names for one of those stages in its own
+settings file is no longer the one the stage is given. `common.md` tells the stage to read the project's
+too. A rule that belongs to one project is safest in that project's `AGENTS.md`, which every stage follows.
 
 ## Short messages
 

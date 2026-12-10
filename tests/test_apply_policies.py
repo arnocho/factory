@@ -3,7 +3,7 @@ import importlib.util, json, os, sys, tempfile
 
 spec = importlib.util.spec_from_file_location("ap", sys.argv[1]); ap = importlib.util.module_from_spec(spec); spec.loader.exec_module(ap)
 PACK = "dynamous-community/archon-software-factory"
-LAND, TRIAGE = "/opt/factory/policy/land.md", "/opt/factory/policy/triage.md"
+LAND, TRIAGE, COMMON = "/opt/factory/policy/land.md", "/opt/factory/policy/triage.md", "/opt/factory/policy/common.md"
 FAILED = []
 
 
@@ -48,7 +48,13 @@ def bindings():
         "landed": (f"{PACK}:landed", {"other": "x"}),
         "triage": (f"{PACK}:triage", {}),
         "build": (f"{PACK}:stage-build", {"next": "land"}),
+        "plan": (f"{PACK}:plan", {}),
+        "split": (f"{PACK}:split", None),
+        "check": (f"{PACK}:stage-check", {}),
+        "check-own-review": (f"{PACK}:stage-check", {"review_policy": "/mine/review.md"}),
+        "host": (f"{PACK}:stage-host", {"next": "host"}),
         "close": (f"{PACK}:close", {}),
+        "link": (f"{PACK}:link", {}),
         "own-policy": (f"{PACK}:landgate", {"land_policy": "/mine.md", "land_gate": "shadow"}),
     }
 
@@ -62,11 +68,21 @@ check("gate without inputs", inputs_of(folder, "gate-no-inputs"), {"land_policy"
 check("land gets the policy, no switch", inputs_of(folder, "land"), {"land_policy": LAND})
 check("landed keeps its other input", inputs_of(folder, "landed"), {"other": "x", "land_policy": LAND})
 check("triage as before", inputs_of(folder, "triage"), {"triage_policy": TRIAGE})
-check("another stage is untouched", inputs_of(folder, "build"), {"next": "land"})
-check("a stage with no rule is untouched", inputs_of(folder, "close"), {})
+check("build gets the common policy and keeps its input", inputs_of(folder, "build"), {"next": "land", "build_policy": COMMON})
+check("plan gets the common policy", inputs_of(folder, "plan"), {"plan_policy": COMMON})
+check("split gets the common policy", inputs_of(folder, "split"), {"split_policy": COMMON})
+check("the check stage gets it for review, tests and product", inputs_of(folder, "check"),
+      {"review_policy": COMMON, "test_policy": COMMON, "product_policy": COMMON})
+check("a review policy chosen by hand stays, the others are filled", inputs_of(folder, "check-own-review"),
+      {"review_policy": "/mine/review.md", "test_policy": COMMON, "product_policy": COMMON})
+check("the host round gets the common policy", inputs_of(folder, "host"), {"next": "host", "host_policy": COMMON})
+check("a stage with no rule is untouched", (inputs_of(folder, "close"), inputs_of(folder, "link")), ({}, {}))
+check("no stage gets the land gate's switch but the gate",
+      [n for n in bindings() if "land_gate" in (inputs_of(folder, n) or {})], ["gate", "gate-no-inputs", "own-policy"])
 check("a document chosen by hand stays, the switch is the factory's",
       inputs_of(folder, "own-policy"), {"land_policy": "/mine.md", "land_gate": "policy"})
-check("files changed", sorted(changed), ["gate-no-inputs.json", "gate.json", "land.json", "landed.json", "own-policy.json", "triage.json"])
+check("files changed", sorted(changed), ["build.json", "check-own-review.json", "check.json", "gate-no-inputs.json", "gate.json",
+                                         "host.json", "land.json", "landed.json", "own-policy.json", "plan.json", "split.json", "triage.json"])
 check("nothing skipped", skipped, [])
 check("a second pass changes nothing", ap.apply(folder), ([], []))
 check("no temporary file is left", [n for n in os.listdir(folder) if not n.endswith(".json")], [])
@@ -112,12 +128,24 @@ changed, skipped = ap.apply(locked)
 check("a gate after an unreadable one still goes to shadow", inputs_of(locked, "b-gate")["land_gate"], "shadow")
 check("the unreadable one is named", [line.split(":")[0] for line in skipped], ["a-locked.json"])
 
-# 5. main(): with every policy file there, documents and switch are written and it exits 0. With one
+# 5. Every file the script names is in config/policy/, which the image copies to /opt/factory/policy.
+root = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))
+named = sorted({value for settings in ap.DOCUMENTS.values() for value in settings.values()} | {ap.RULINGS})
+check("every named file is under /opt/factory/policy", [p for p in named if os.path.dirname(p) != "/opt/factory/policy"], [])
+check("every named file exists in config/policy",
+      [p for p in named if not os.path.isfile(os.path.join(root, "config", "policy", os.path.basename(p)))], [])
+switch("policy")
+inspect = folder_with({"inspect": (f"{PACK}:inspect", {})})
+ap.apply(inspect)
+check("inspect gets the common policy for review and tests", inputs_of(inspect, "inspect"), {"review_policy": COMMON, "test_policy": COMMON})
+
+# 6. main(): with every policy file there, documents and switch are written and it exits 0. With one
 #    missing, the documents are held back, the switch is still written, and it exits 1.
 there = tempfile.mkdtemp()
-for name in ("triage.md", "land.md"):
+for name in ("triage.md", "land.md", "rulings.md"):
     open(os.path.join(there, name), "w").close()
 ap.DOCUMENTS = {"triage": {"triage_policy": f"{there}/triage.md"}, "landgate": {"land_policy": f"{there}/land.md"}}
+ap.RULINGS = f"{there}/rulings.md"
 switch("policy")
 ap.TRIGGERS = folder_with({"gate": (f"{PACK}:landgate", {}), "triage": (f"{PACK}:triage", {})})
 check("main with every file: exit code", ap.main(), 0)
@@ -133,6 +161,13 @@ with open(os.path.join(ap.TRIGGERS, "a-bad.json"), "w") as handle:
     handle.write("nope")
 open(os.path.join(there, "land.md"), "w").close()
 check("main with a broken binding: exit code", ap.main(), 1)
+os.remove(os.path.join(ap.TRIGGERS, "a-bad.json"))
+check("main is sound again: exit code", ap.main(), 0)
+os.remove(os.path.join(there, "rulings.md"))
+ap.TRIGGERS = folder_with({"gate": (f"{PACK}:landgate", {})})
+check("main without the rulings: exit code", ap.main(), 1)
+check("main without the rulings: the documents are still written", inputs_of(ap.TRIGGERS, "gate"),
+      {"land_policy": f"{there}/land.md", "land_gate": "shadow"})
 
 print("FAILED: " + ", ".join(FAILED) if FAILED else "all passed")
 sys.exit(1 if FAILED else 0)
