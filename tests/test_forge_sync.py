@@ -10,19 +10,31 @@ PROJECTS = {"projects": [{"key": "o/r", "default_cwd": "/src", "repository_url":
 NOW = datetime.now(timezone.utc)
 OLD, RECENT = (NOW - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), NOW.strftime("%Y-%m-%dT%H:%M:%SZ")
 
+ASKED = []
 def harness(pr_state="OPEN", runs=None, comments=(), answers=(), in_work=(), asks=(), slack_ok=True,
-            answer_rc=0, answer_reply=None, closed_at=OLD, fail_pr=False, fail_runs_for=(), land_rc=0, comment_rc=0):
+            answer_rc=0, answer_reply=None, closed_at=OLD, fail_pr=False, fail_runs_for=(), land_rc=0, comment_rc=0,
+            landings=(), fail_landings=False, summary="PR #9 squash-merged into main. Bands <shrink> to fit.",
+            visibility="PUBLIC", inputs_key="inputs", change="https://github.com/o/r/pull/9", projects=None, fail_cwd=None):
     calls, pings = [], []
+    fs.PUBLIC.clear(); ASKED.clear()
     def run_json(args):
+        ASKED.append(args)
+        if args[:3] == ["gh", "repo", "view"]: return {"visibility": visibility}
         if args[:3] == ["gh", "pr", "view"]:
             if fail_pr: raise RuntimeError("gh down")
-            return {"state": pr_state, "mergedAt": "T", "mergedBy": {"login": "me"}, "closedAt": closed_at}
+            return {"state": pr_state, "mergedAt": "T", "mergedBy": {"login": "me"}, "closedAt": closed_at, "title": "Fit <all> | bands"}
         if args[:3] == ["gh", "issue", "list"]: return [{"number": int(n)} for n in in_work]
         if args[:3] == ["gh", "issue", "view"]: return {"title": "Add a <footer> | now"}
         if "attention" in args: return {"items": list(asks)}
-        if "get" in args: return {"metadata": {"inputs": {"change": "https://github.com/o/r/pull/9", "item": "I", "land_on": "main"},
-                                               "asks_result": json.dumps({"noticed": [{"what": "N1"}], "change": "x"})}}
-        if "project" in args: return PROJECTS
+        if "get" in args: return {"metadata": {inputs_key: {"change": change, "item": "I", "land_on": "main"},
+                                               "asks_result": json.dumps({"noticed": [{"what": "N1"}], "change": "x"})},
+                                  "terminal_record": {"returns": {"value": {"summary": summary}}}}
+        if "project" in args:
+            if fail_landings: raise RuntimeError("archon down")
+            return projects or PROJECTS
+        if "--status" in args:
+            if fail_cwd in args: raise RuntimeError("no such folder")
+            return {"runs": list(landings)}
         if "runs" in args:
             key = args[args.index("--item") + 1]
             if key in fail_runs_for: raise RuntimeError("not_found")
@@ -42,8 +54,8 @@ def harness(pr_state="OPEN", runs=None, comments=(), answers=(), in_work=(), ask
         if "--detach" in args: return types.SimpleNamespace(returncode=land_rc, stdout="ok", stderr="")
         if args[:3] == ["gh", "issue", "comment"]: return types.SimpleNamespace(returncode=comment_rc, stdout="ok", stderr="")
         return types.SimpleNamespace(returncode=0, stdout="ok", stderr="")
-    def slack_post(channel, text):
-        pings.append((channel, text)); return slack_ok, "" if slack_ok else "channel_not_found"
+    def slack_post(channel, text, image=None):
+        pings.append((channel, text) if image is None else (channel, text, image)); return slack_ok, "" if slack_ok else "channel_not_found"
     fs.run_json, fs.subprocess.run, fs.slack_post, fs.slack_channel = run_json, run, slack_post, (lambda: "C1")
     return calls, pings
 
@@ -246,4 +258,70 @@ with tempfile.NamedTemporaryFile(suffix=".md") as policy:
     fs.LAND_POLICY = policy.name
     c, _ = harness("MERGED"); fs.sync_merge(MERGE_Q, fresh()); s = started_land(c)
     assert len(s) == 1 and f"land_policy={policy.name}" in s[0]["args"], "the policy file is passed on"
+# --- A merge the factory made is announced once, with the pull request, what the land stage said and the picture.
+def landing(i="L1", at=None, workflow=None, outcome="landed"):
+    return {"id": i, "workflow_name": workflow or fs.LAND, "completed_outcome": outcome, "completed_at": at or RECENT_PAST}
+RECENT_PAST = (NOW - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+SHA, FILE = "a" * 40, "b" * 64 + ".png"
+SEEN = f"<!-- factory:seen -->\n## What it looks like\n\nThe page.\n\n![the page](https://github.com/o/r/blob/{SHA}/{FILE}?raw=true)\n"
+state = fresh(); _, pings = harness(landings=[landing()], comments=[cm(1, SEEN)])
+fs.sync_once(state); fs.sync_once(state)
+assert len(pings) == 1, pings
+assert pings[0] == ("C1", "*<https://github.com/o/r/pull/9|r#9 Fit &lt;all&gt; / bands>* is merged.\nPR #9 squash-merged into main. Bands &lt;shrink&gt; to fit.",
+                    f"https://raw.githubusercontent.com/o/r/{SHA}/{FILE}"), pings[0]
+assert "landed:L1" in state["announced"] and "landed:L1" in fs.load_state()["announced"], "kept across a restart"
+# No picture: no comment of the factory's, a comment by someone else, a file of another repository, any other address.
+for comments in ([], [cm(1, SEEN, login="a-stranger")], [cm(1, SEEN.replace("o/r/blob", "x/y/blob"))],
+                 [cm(1, "<!-- factory:seen -->\n![x](https://evil.example/x.png)")], [cm(1, "Look: " + SEEN)]):
+    _, pings = harness(landings=[landing()], comments=comments); fs.sync_once(fresh())
+    assert len(pings) == 1 and len(pings[0]) == 2, (comments, pings)
+# Not a merge by the factory: an old one, a land stage that did not land, another stage, a time that does not read.
+LONG_AGO = (NOW - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+for run in (landing(at=LONG_AGO), landing(outcome="behind"), landing(workflow="x:landed", outcome="clear"), landing(at="soon"),
+            landing(at=(NOW + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))):
+    _, pings = harness(landings=[run]); fs.sync_once(fresh())
+    assert pings == [], (run, pings)
+# The merges cannot be listed on one pass: the announcement is not forgotten, so it is not posted twice.
+state = fresh(); _, pings = harness(landings=[landing()]); fs.sync_once(state)
+_, again = harness(landings=[landing()], fail_landings=True); fs.sync_once(state)
+assert "landed:L1" in state["announced"] and again == []
+_, again = harness(landings=[landing()]); fs.sync_once(state)
+assert again == [], "listed again: still announced once"
+# Once it is no longer recent it is forgotten, and an open question's announcement is still kept.
+state["announced"].add("ask:1"); _, pings = harness(landings=[], asks=[OTHER_Q | {"ref": "ask:1"}]); fs.sync_once(state)
+assert "landed:L1" not in state["announced"] and "ask:1" in state["announced"], state["announced"]
+# Slack refuses: not marked, and not tried again before the retry time; GitHub down: the short form still tells.
+state = fresh(); _, pings = harness(landings=[landing()], slack_ok=False); fs.sync_once(state); fs.sync_once(state)
+assert len(pings) == 1 and "landed:L1" not in state["announced"]
+_, pings = harness(landings=[landing()], fail_pr=True, summary=""); fs.sync_once(fresh())
+assert pings == [("C1", "*<https://github.com/o/r/pull/9|r#9>* is merged.")], pings
+assert fs.is_factory_comment({"body": SEEN})
+# A merge an hour old is still told: a Slack outage or a restart of that length loses nothing.
+_, pings = harness(landings=[landing(at=OLD)]); fs.sync_once(fresh())
+assert len(pings) == 1, pings
+# A run a binding started keeps its inputs under inputs_values: the pull request is found there too.
+_, pings = harness(landings=[landing()], inputs_key="inputs_values", comments=[cm(1, SEEN)]); fs.sync_once(fresh())
+assert len(pings) == 1 and pings[0][1].startswith("*<https://github.com/o/r/pull/9|r#9 ") and len(pings[0]) == 3, pings
+# A private repository: Slack could not fetch the picture, so none is sent.
+_, pings = harness(landings=[landing()], comments=[cm(1, SEEN)], visibility="PRIVATE"); fs.sync_once(fresh())
+assert len(pings) == 1 and len(pings[0]) == 2, pings
+# An address that is not a pull request's never reaches a Slack link.
+for bad in ("https://github.com/o/r><!channel>/pull/9", "https://github.com/o/r|x/pull/9", "https://evil.example/o/r/pull/9", ""):
+    _, pings = harness(landings=[landing()], change=bad); fs.sync_once(fresh())
+    assert pings == [("C1", "A change is merged.\nPR #9 squash-merged into main. Bands &lt;shrink&gt; to fit.")], (bad, pings)
+assert not fs.PULL_REQUEST.match("https://github.com/o/r><!channel>/pull/9") and fs.PULL_REQUEST.match("https://github.com/a-b/c.d_e/pull/12")
+# Two projects, one whose runs cannot be listed: the other's merge is still announced, and nothing is forgotten on that pass.
+TWO = {"projects": [{"key": "o/q", "default_cwd": "/bad"}, {"key": "o/r", "default_cwd": "/src"}, {"key": "o/none"}]}
+state = fresh(); state["announced"].add("landed:EARLIER")
+_, pings = harness(landings=[landing()], projects=TWO, fail_cwd="/bad"); fs.sync_once(state)
+assert len(pings) == 1 and {"landed:L1", "landed:EARLIER"} <= state["announced"], (pings, state["announced"])
+_, pings = harness(landings=[landing()], projects=TWO); fs.sync_once(state)
+assert pings == [] and "landed:EARLIER" not in state["announced"] and "landed:L1" in state["announced"]
+# Slack is not connected: nothing is fetched to build an announcement nobody would get.
+_, pings = harness(landings=[landing()]); fs.slack_channel = lambda: None; fs.sync_once(fresh())
+assert pings == [] and not any("get" in a for a in ASKED), ASKED
+# A time with no zone, or one that is not a text, never stops the pass.
+assert fs.seconds_since("2026-12-10T15:23:16") == 0 and fs.seconds_since(12) == 0 and fs.seconds_since(None) == 0
+_, pings = harness(landings=[landing(at="2026-12-10T15:23:16"), landing(i="L2"), "not a run", {"workflow_name": fs.LAND}]); fs.sync_once(fresh())
+assert len(pings) == 1, pings
 print("all cases pass")

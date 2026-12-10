@@ -13,14 +13,14 @@ Everything else runs locally.
 |---|---|
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
 | GitHub watcher | `archon workflow wake --watch`, started next to the server in the same container: reads the repository every 60 seconds, no webhook, no public URL |
-| GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, announces in Slack every open question and every ticket that stopped, lost its run or waits for the usage limit, and carries the answers to triage's questions between the issue and Archon |
+| GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, announces in Slack every open question, every ticket that stopped, lost its run or waits for the usage limit, and every merge the factory made (with the picture the product check left on the pull request), and carries the answers to triage's questions between the issue and Archon |
 | Live app | `scripts/live.py`, in a second container with no token: keeps the app of the project's default branch running at `http://127.0.0.1:3100` |
 | Request interview | `config/skills/factory-intake`, a skill of the chat agent: a request typed in Slack gets questions first, then becomes a precise issue on the owner's go |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
 | Isolation | a dedicated Colima VM named `factory`, with no host folder mounted |
 | Model | Claude Code, on a subscription token from `claude setup-token` |
 | Issues, pull requests, CI | GitHub and GitHub Actions |
-| Chat control | Slack in Socket Mode, no public URL: what waits for the owner is announced in one channel |
+| Chat control | Slack in Socket Mode, no public URL: what waits for the owner, and each merge, is announced in one channel |
 
 The work happens in a separate repository: `palette-lab`, a small Next.js color palette app.
 

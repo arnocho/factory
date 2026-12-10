@@ -12,6 +12,10 @@ where to answer. So is everything else that waits for the owner and that Archon 
 about: a ticket that stopped on a failure or halfway, a run that lost its process after a restart,
 a wait for the Claude usage limit, a stage that could not start.
 
+Landings. A change the factory merges by itself asks nothing, so nothing above would tell the
+owner. Each merge made by a land stage is announced once, with the pull request, what the stage
+said of it and, when the product check left one on the pull request, its picture.
+
 Merges. When the owner merges or closes the pull request on GitHub instead of answering the merge
 question in Archon, this loop answers for them:
 
@@ -67,7 +71,8 @@ ARCHON_CONFIG = "/.archon/config.yaml"
 # What this loop has already announced, kept across restarts.
 STATE_FILE = "/.archon/factory-sync-state.json"
 CONSOLE = "http://127.0.0.1:3000/console/p/{codebase}/needs-you"
-PULL_REQUEST = re.compile(r"^https://github\.com/([^/]+/[^/]+)/pull/(\d+)$")
+# Owner and repository hold only what GitHub allows in a name: the address goes into Slack links.
+PULL_REQUEST = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)$")
 ISSUE_ITEM = re.compile(r"^issue-(\d+)$")
 # The only GitHub account whose comments count as answers.
 OWNER = (os.environ.get("GITHUB_ALLOWED_USERS") or "").split(",")[0].strip()
@@ -77,7 +82,17 @@ ANSWER_MARKER = "<!-- factory-answer: {ref} -->"
 ASK_MARKER = "<!-- archon-item-ask: {id} -->"
 # What the item tracker and this loop put in their own comments. They post with the owner's
 # token, so the author alone does not tell them from the owner's replies.
-FACTORY_MARKERS = ("<!-- archon-item-", "<!-- factory-answer:", "<!-- software-factory:")
+FACTORY_MARKERS = ("<!-- archon-item-", "<!-- factory-answer:", "<!-- software-factory:", "<!-- factory:seen")
+# A merge is announced for this long after it happened: a restart or a Slack outage inside that
+# time still tells, and an older merge is never dug up.
+LANDED_WINDOW_SECONDS = 7200
+LANDED_RUNS = 20
+# The comment the product check writes on a pull request with a picture of the change
+# (config/policy/product.md), and the only address a picture in it may have: a file Archon stored
+# in that repository. Slack is given nothing else to fetch.
+SEEN_MARKER = "<!-- factory:seen -->"
+PICTURE = re.compile(r"!\[[^\]]*\]\(https://github\.com/([^/\s]+/[^/\s]+)/blob/([0-9a-f]{40})/"
+                     r"([0-9a-f]{64}\.(?:png|jpe?g|gif|webp))\?raw=true\)")
 # How long the tracker may take to post a question on its issue before this loop concludes
 # that the tracker is off.
 TRACKER_GRACE_SECONDS = 180
@@ -241,9 +256,9 @@ def seconds_since(moment):
     """Seconds since a GitHub timestamp; 0 when it does not read, so nothing is acted on yet."""
     try:
         then = datetime.fromisoformat((moment or "").replace("Z", "+00:00"))
-    except ValueError:
+        return (datetime.now(timezone.utc) - then).total_seconds()
+    except (ValueError, TypeError, AttributeError):  # also a time with no zone, or not a text
         return 0
-    return (datetime.now(timezone.utc) - then).total_seconds()
 
 
 def sync_merge(question, state):
@@ -446,11 +461,15 @@ def slack_channel():
     return found.group(1) if found else None
 
 
-def slack_post(channel, text):
-    """Post as the factory's bot. The token stays in the environment and is never logged."""
+def slack_post(channel, text, image=None):
+    """Post as the factory's bot, with a picture under the text when one is given. The token stays
+    in the environment and is never logged."""
+    message = {"channel": channel, "text": text, "unfurl_links": False}
+    if image:
+        message["attachments"] = [{"fallback": "What it looks like", "image_url": image}]
     request = urllib.request.Request(
         "https://slack.com/api/chat.postMessage",
-        data=json.dumps({"channel": channel, "text": text, "unfurl_links": False}).encode(),
+        data=json.dumps(message).encode(),
         headers={"Authorization": f"Bearer {os.environ['SLACK_BOT_TOKEN']}",
                  "Content-Type": "application/json; charset=utf-8"},
     )
@@ -473,6 +492,7 @@ def short(text, limit=SLACK_LINE_LIMIT):
 
 
 TITLES = {}
+PUBLIC = {}
 
 
 def issue_title(repo, number):
@@ -590,7 +610,7 @@ def save_state(state):
     os.replace(temporary, STATE_FILE)
 
 
-def tell(state, key, text):
+def tell(state, key, text, image=None):
     """Post `text` in the factory's Slack channel once per `key`; a failed post is tried again
     after ten minutes."""
     if key in state["announced"] or time.time() - state["announce_tried"].get(key, 0) < RETRY_SECONDS:
@@ -600,7 +620,7 @@ def tell(state, key, text):
         return
     state["announce_tried"][key] = time.time()
     try:
-        sent, error = slack_post(channel, text)
+        sent, error = slack_post(channel, text, image)
     except Exception as failure:  # the network, or Slack
         sent, error = False, type(failure).__name__
     log(event="announced" if sent else "announce_failed", ref=key, detail=error)
@@ -619,6 +639,96 @@ def announce(question, state):
     except Exception:  # what the text reads could not be fetched: the short form still tells
         text = f"*{subject(question)}* needs you\n<{console_of(question)}|See it in Archon>"
     tell(state, ref, text)
+
+
+# Landings --------------------------------------------------------------------------------------
+
+def recent_landings():
+    """The land stages that merged a change in the last LANDED_WINDOW_SECONDS, in every project,
+    by the key each is announced under, and whether every project could be listed."""
+    found, complete = {}, True
+    for project in run_json(CLI + ["project", "list", "--json"]).get("projects", []):
+        cwd = project.get("default_cwd")
+        if not cwd:
+            continue
+        try:
+            runs = run_json(CLI + ["workflow", "runs", "--status", "completed", "--limit", str(LANDED_RUNS),
+                                   "--cwd", cwd, "--json"]).get("runs", [])
+        except Exception as error:  # one project that fails does not hide the others
+            log(event="landings_failed", project=project.get("key"), error=str(error)[-300:])
+            complete = False
+            continue
+        for run in runs:
+            if (isinstance(run, dict) and run.get("workflow_name") == LAND and run.get("completed_outcome") == "landed"
+                    and run.get("id") and 0 < seconds_since(run.get("completed_at")) < LANDED_WINDOW_SECONDS):
+                found[f"landed:{run['id']}"] = run
+    return found, complete
+
+
+def is_public(repo):
+    """Whether anyone can read a repository, read once. Slack fetches a picture with no token, so
+    only a public repository's picture is sent on."""
+    if repo not in PUBLIC:
+        PUBLIC[repo] = run_json(["gh", "repo", "view", repo, "--json", "visibility"]).get("visibility") == "PUBLIC"
+    return PUBLIC[repo]
+
+
+def picture_of(repo, number):
+    """The picture the product check left on a pull request, as an address Slack can fetch; None
+    when there is none. Only the factory's own comment counts, and only a file stored in that
+    repository: what anyone else writes on the pull request is never sent on."""
+    if not is_public(repo):
+        return None
+    for comment in issue_comments(repo, number):
+        if comment.get("login") == OWNER and comment["body"].lstrip().startswith(SEEN_MARKER):
+            found = PICTURE.search(comment["body"])
+            if found and found.group(1) == repo:
+                return f"https://raw.githubusercontent.com/{repo}/{found.group(2)}/{found.group(3)}"
+    return None
+
+
+def landing_announcement(run):
+    """The Slack text of a merge the factory made, and its picture when there is one."""
+    detail = run_json(CLI + ["workflow", "get", run["id"], "--json"])
+    metadata = detail.get("metadata") or {}
+    change = next((str(inputs["change"]).strip() for inputs in (metadata.get(key) or {} for key in ("inputs_values", "inputs"))
+                   if isinstance(inputs.get("change"), str) and PULL_REQUEST.match(inputs["change"].strip())), None)
+    returned = (((detail.get("terminal_record") or {}).get("returns") or {}).get("value") or {})
+    said = plain(short(returned.get("summary") or ""))
+    if not change:  # a project with no host: there is no pull request to point at
+        return "\n".join(filter(None, ["A change is merged.", said])), None
+    repo, number = PULL_REQUEST.match(change).groups()
+    try:
+        title = short(run_json(["gh", "pr", "view", number, "-R", repo, "--json", "title"]).get("title") or "", 80)
+    except Exception:  # the title is a comfort: the number alone still names the pull request
+        title = ""
+    name = f"{repo.split('/')[-1]}#{number} {title}".strip()
+    try:
+        picture = picture_of(repo, number)
+    except Exception:  # the picture is a comfort too
+        picture = None
+    return "\n".join(filter(None, [f"*<{change}|{plain(name).replace('|', '/')}>* is merged.", said])), picture
+
+
+def announce_landings(state):
+    """Tell the owner once of each merge a land stage made. Returns the keys of the merges that are
+    still recent, or None when not every project could be listed: nothing is forgotten then."""
+    try:
+        landed, complete = recent_landings()
+    except Exception as error:
+        log(event="landings_failed", error=str(error)[-300:])
+        return None
+    told = slack_channel() and os.environ.get("SLACK_BOT_TOKEN")
+    for ref, run in landed.items():
+        if not told or ref in state["announced"] or time.time() - state["announce_tried"].get(ref, 0) < RETRY_SECONDS:
+            continue
+        try:
+            text, picture = landing_announcement(run)
+        except Exception as error:  # tried again on the next pass
+            log(event="landing_failed", ref=ref, error=str(error)[-300:])
+            continue
+        tell(state, ref, text, picture)
+    return set(landed) if complete else None
 
 
 # Loop -----------------------------------------------------------------------------------------
@@ -642,9 +752,17 @@ def sync_once(state):
             log(event="question_failed", ref=question.get("ref"), error=str(error)[-400:])
         if not answered:  # also when its sync failed: the owner still has to hear of it
             announce(question, state)
-    # Forget what is no longer open: its announcement, and the notice of a reply that failed.
+    landed = announce_landings(state)
+    # Forget what is no longer open: its announcement, and the notice of a reply that failed. A
+    # merge is forgotten once it is no longer recent, and kept when the merges could not be listed.
     still_open = {item["ref"] for item in items if item.get("ref")}
-    kept = {key for key in state["announced"] if key.split("failed:", 1)[-1] in still_open}
+
+    def still_wanted(key):
+        if key.startswith("landed:"):
+            return landed is None or key in landed
+        return key.split("failed:", 1)[-1] in still_open
+
+    kept = {key for key in state["announced"] if still_wanted(key)}
     if kept != state["announced"]:
         state["announced"] = kept
         save_state(state)
