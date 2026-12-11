@@ -46,6 +46,10 @@ services:
       # scripts/apply-policies.py writes it into the gate's bindings at every start. Going back is
       # this line, then `scripts/factory start` once no run works (see "Merging" in README.md).
       FACTORY_LAND_GATE: policy
+      # The console at http://127.0.0.1:3000. `kalvis`: the factory's own (console/, built into the
+      # image). `archon`: Archon's, as shipped. Both read and write through the same API. Going back
+      # is this line, then `scripts/factory start` once no run works.
+      FACTORY_CONSOLE: kalvis
       # What the watcher reads on GitHub, and which label starts which workflow. It lives in the
       # data volume; `scripts/factory sources` writes it.
       ARCHON_WEBHOOK_SOURCES: /.archon/sources.json

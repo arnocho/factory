@@ -6,6 +6,15 @@
 # official image publishes on 2026-12-09 (nodejs.org released 26.15.0 on 2026-12-07).
 FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS node
 
+# Kalvis, the factory's own console (console/): installed from its lockfile with install scripts
+# off (console/.npmrc), then type-checked, tested and built. Only the built pages reach the image.
+FROM node AS console
+WORKDIR /console
+COPY console/package.json console/package-lock.json console/.npmrc ./
+RUN npm ci --no-audit --no-fund
+COPY console/ ./
+RUN npm test && npm run build
+
 FROM ghcr.io/coleam00/archon:0.18.0@sha256:98db0acbfe4c8b622dcc855d8ac02ff75c280883e31a7893c39da16183ae71fa
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
@@ -35,3 +44,8 @@ COPY config/policy /opt/factory/policy
 # The model of each of the factory's roles; the entrypoint installs it into the data volume,
 # where the starts read it, at every start.
 COPY config/factory-run-config.yaml /opt/factory/factory-run-config.yaml
+# The two consoles Archon can serve at port 3000: its own, kept as shipped, and Kalvis. The
+# entrypoint copies the one FACTORY_CONSOLE names (docker-compose.yml) to where Archon reads its
+# pages, at every start.
+RUN install -d /opt/factory/console && cp -a /app/packages/web/dist /opt/factory/console/archon
+COPY --from=console /console/dist /opt/factory/console/kalvis

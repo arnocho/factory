@@ -51,6 +51,24 @@ install -o appuser -g appuser -m 0644 /opt/factory/factory-run-config.yaml /.arc
 # land gate's switch (FACTORY_LAND_GATE).
 gosu appuser python3 /usr/local/bin/factory-apply-policies || true
 
+# The console served at port 3000: Kalvis, the factory's own, or Archon's as shipped
+# (FACTORY_CONSOLE in docker-compose.yml). Archon reads its pages from one fixed folder, so the
+# chosen console is copied there at every start. Any other name serves Archon's.
+case "${FACTORY_CONSOLE:-archon}" in
+  kalvis) console=kalvis ;;
+  archon) console=archon ;;
+  *) echo "factory: no console named '${FACTORY_CONSOLE}', serving Archon's" >&2; console=archon ;;
+esac
+web=/app/packages/web/dist
+rm -rf "$web.new"
+if cp -a "/opt/factory/console/$console" "$web.new" && [ -f "$web.new/index.html" ]; then
+  rm -rf "$web" && mv "$web.new" "$web"
+  chown -R appuser:appuser "$web"
+else
+  rm -rf "$web.new"
+  echo "factory: the $console console could not be installed, the earlier one stays" >&2
+fi
+
 cd /app
 helper wake bun --cwd /app/packages/cli src/cli.ts workflow wake --watch --json
 helper forge-sync python3 /usr/local/bin/factory-forge-sync

@@ -71,6 +71,9 @@ ARCHON_CONFIG = "/.archon/config.yaml"
 # What this loop has already announced, kept across restarts.
 STATE_FILE = "/.archon/factory-sync-state.json"
 CONSOLE = "http://127.0.0.1:3000/console/p/{codebase}/needs-you"
+# The console that address opens (FACTORY_CONSOLE in docker-compose.yml): Kalvis reads the same
+# address as Archon's own console.
+CONSOLE_NAME = "Kalvis" if os.environ.get("FACTORY_CONSOLE") == "kalvis" else "Archon"
 # Owner and repository hold only what GitHub allows in a name: the address goes into Slack links.
 PULL_REQUEST = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)$")
 ISSUE_ITEM = re.compile(r"^issue-(\d+)$")
@@ -293,7 +296,7 @@ def sync_merge(question, state):
         if not followed:  # the question is answered and gone: say that no land stage followed
             tell(state, f"noland:{ref}",
                  f"*{subject(question)}* is merged on GitHub, but the steps after a merge did not start.\n"
-                 f"<{console_of(question)}|See it in Archon>")
+                 f"<{console_of(question)}|See it in {CONSOLE_NAME}>")
         return True
     elif pr["state"] == "CLOSED" and seconds_since(pr.get("closedAt")) >= CLOSED_GRACE_SECONDS:
         tried[ref] = time.time()
@@ -391,7 +394,7 @@ def sync_clarify(question, state):
         state["tried"][ref] = time.time()
         tell(state, f"failed:{ref}",
              f"*{subject(question)}*: your reply on the issue did not reach Archon.\n"
-             f"<{console_of(question)}|Answer in Archon instead>")
+             f"<{console_of(question)}|Answer in {CONSOLE_NAME} instead>")
         return False
     consumed.extend(c["id"] for c in replies)
     save_state(state)
@@ -540,7 +543,7 @@ def trouble_announcement(item):
         lines.append(f"The {stage} stage was cut, usually by a restart. Resume: `scripts/factory cli {command}`")
     elif kind == "usage_limit":
         lines.append(f"The {stage} stage waits until {item.get('resetAt', 'the reset')}.")
-    lines.append(f"<{console_of(item)}|See it in Archon>")
+    lines.append(f"<{console_of(item)}|See it in {CONSOLE_NAME}>")
     return "\n".join(filter(None, [f"*{subject(item)}* {TROUBLES[kind]}", *lines]))
 
 
@@ -563,7 +566,7 @@ def announcement(question):
     if asked_in(question, MERGE_QUESTIONS):
         change = (asking_inputs(question) or {}).get("change", "").strip()
         if not change:
-            return f"*{name}* is ready to merge.\n<{console_of(question)}|Answer in Archon>"
+            return f"*{name}* is ready to merge.\n<{console_of(question)}|Answer in {CONSOLE_NAME}>"
         pull = PULL_REQUEST.match(change)
         link = f"<{change}|PR #{pull.group(2)}>" if pull else change
         advice = (f"\nAdvice: `{recommendation['option']}`. {plain(short(recommendation.get('why')))}"
@@ -585,7 +588,7 @@ def announcement(question):
     return "\n".join(filter(None, [
         f"*{name}* needs your answer ({stage})",
         plain(short(question.get("message"))),
-        f"<{console_of(question)}|Answer in Archon>"]))
+        f"<{console_of(question)}|Answer in {CONSOLE_NAME}>"]))
 
 
 def load_state():
@@ -637,7 +640,7 @@ def announce(question, state):
     try:
         text = announcement(question) if is_ask(question) else trouble_announcement(question)
     except Exception:  # what the text reads could not be fetched: the short form still tells
-        text = f"*{subject(question)}* needs you\n<{console_of(question)}|See it in Archon>"
+        text = f"*{subject(question)}* needs you\n<{console_of(question)}|See it in {CONSOLE_NAME}>"
     tell(state, ref, text)
 
 

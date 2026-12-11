@@ -1,4 +1,4 @@
-# The build needs only the Dockerfile and the helpers: never send .env or anything else to the Docker daemon.
+# The build needs only the Dockerfile, the helpers and the console's sources: never send .env or anything else to the Docker daemon.
 *
 !Dockerfile
 !scripts/forge-sync.py
@@ -8,3 +8,6 @@
 !config/skills/**
 !config/policy/**
 !config/factory-run-config.yaml
+!console/**
+console/node_modules
+console/dist

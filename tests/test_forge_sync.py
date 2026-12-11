@@ -238,6 +238,14 @@ assert lines[0] == "*<https://github.com/o/r/issues/9|r#9 Add a &lt;footer&gt; /
 assert len(lines) == 2 and lines[1].startswith("Advice: `land`. Small and green.") and len(lines[1]) < 240
 lines = fs.announcement(dict(OTHER_Q, message=LONG)).split("\n")
 assert len(lines) == 3 and lines[0] == "*task-1* needs your answer (split)" and lines[2] == "<http://127.0.0.1:3000/console/p/cb/needs-you|Answer in Archon>", lines
+# The link names the console that is served (FACTORY_CONSOLE in docker-compose.yml).
+os.environ["FACTORY_CONSOLE"] = "kalvis"
+spec2 = importlib.util.spec_from_file_location("fs2", sys.argv[1]); fs2 = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(fs2)
+del os.environ["FACTORY_CONSOLE"]
+assert fs.CONSOLE_NAME == "Archon" and fs2.CONSOLE_NAME == "Kalvis"
+fs.CONSOLE_NAME = "Kalvis"
+assert fs.announcement(dict(OTHER_Q, message=LONG)).split("\n")[2] == "<http://127.0.0.1:3000/console/p/cb/needs-you|Answer in Kalvis>"
+fs.CONSOLE_NAME = "Archon"
 # The title is a comfort: without GitHub the number still names the issue.
 fs.TITLES.clear(); real = fs.run_json
 def no_title(args):

@@ -14,6 +14,7 @@ Everything else runs locally.
 | Orchestrator | [Archon](https://github.com/coleam00/Archon) 0.18.0, in Docker, with Node 26 added so the agent runs the app's checks |
 | GitHub watcher | `archon workflow wake --watch`, started next to the server in the same container: reads the repository every 60 seconds, no webhook, no public URL |
 | GitHub sync | `scripts/forge-sync.py`, in the same container: answers Archon's merge question when a pull request is merged or closed directly on GitHub, announces in Slack every open question, every ticket that stopped, lost its run or waits for the usage limit, and every merge the factory made (with the picture the product check left on the pull request), and carries the answers to triage's questions between the issue and Archon |
+| Console | Kalvis (`console/`), built into the image and served by Archon at `http://127.0.0.1:3000`; `FACTORY_CONSOLE: archon` serves Archon's own instead |
 | Live app | `scripts/live.py`, in a second container with no token: keeps the app of the project's default branch running at `http://127.0.0.1:3100` |
 | Request interview | `config/skills/factory-intake`, a skill of the chat agent: a request typed in Slack gets questions first, then becomes a precise issue on the owner's go |
 | Workflows | the [Archon Software Factory](https://github.com/dynamous-community/archon-software-factory) pack |
@@ -45,8 +46,8 @@ not answer, starts the VM (with the same flags as `start`) and the container. It
 it leaves a factory stopped with `scripts/factory stop` alone until the next `start`. Its script lives in
 `~/.local/share/factory`, because macOS lets no launch agent read under `~/Documents`.
 
-The Archon console is at `http://127.0.0.1:3000`. It listens on the laptop only, and its API asks for
-no login. `WEB_UI_ORIGIN` keeps another site open in the browser from reading its answers; it does not
+The console is at `http://127.0.0.1:3000`, served by Archon. It listens on the laptop only, and Archon's
+API asks for no login. `WEB_UI_ORIGIN` keeps another site open in the browser from reading its answers; it does not
 keep such a site from sending it a request, which Archon 0.18.0 accepts without checking where it comes
 from.
 
@@ -77,6 +78,42 @@ the VM's gateway, Archon's console included. That holds for every container of t
 too, and Archon's API asks for no login.
 
 Its tests run it for real against a local repository: `python3 -I tests/test_live.py scripts/live.py`.
+
+## Kalvis, the console
+
+`console/` holds Kalvis, the factory's own console, served at `http://127.0.0.1:3000` in place of
+Archon's. Five cards run from left to right (Intake, Build, Check, Merge, Merged) with the tickets on
+them; the open ticket sits on the right. From it a person answers an agent's question, runs a failed
+run again, stops a run or closes a ticket. A new ticket is a GitHub issue: Kalvis fills the issue page
+in and opens it. It has a light and a dark theme.
+
+It reads and writes through Archon's HTTP API only, with types generated from the description Archon
+publishes (`console/api/openapi.json`, a copy taken from 0.18.0). It keeps two choices in the browser,
+the theme and the panel's width, and nothing else anywhere.
+
+The image holds both consoles. `FACTORY_CONSOLE` in `docker-compose.yml` names the one Archon serves:
+`kalvis`, or `archon` for Archon's as shipped. While Kalvis is served, Archon's own screens (chat, run
+logs, settings) are not: change the line, then run `scripts/factory start` once no run works, to get
+them back. The links in the Slack messages open whichever console is served. The image build
+type-checks, tests and builds Kalvis, and stops on a failing test.
+
+To work on it:
+
+```bash
+cd console
+npm install          # install scripts are off (.npmrc)
+npm run dev          # http://127.0.0.1:5180, on the Archon at 127.0.0.1:3000
+npm run dev:mock     # http://127.0.0.1:5181, on a made-up factory: nothing real is read or changed
+npm test             # the flow model and the API client
+npm run build        # type-check, then the static files in console/dist
+npm run api:types    # after an Archon upgrade: copy /api/openapi.json into api/ first, then this
+```
+
+The dev server listens on the laptop only. It forwards `/api` to Archon, whose API asks for no login,
+so it refuses the calls a browser marks as sent by another website. A program that is no browser sends
+no such mark and passes, as it would by calling Archon itself. `dev:mock` is there to try screens and
+actions and is never part of a build. The built page carries a policy that lets it load its own files
+only, and a ticket's links open only when they point to the project's own forge.
 
 ## Slack
 
