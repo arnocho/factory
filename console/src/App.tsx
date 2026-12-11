@@ -29,8 +29,8 @@ function Console() {
   const searchRef = useRef<HTMLInputElement>(null);
   const openFirst = useRef(arrival.needsYou);
 
-  // Times on screen ("4 min ago") follow each reading, and the clock in between.
-  useEffect(() => setNow(Date.now()), [live.readAt]);
+  // Times on screen ("4 min ago") follow each reading, each reading that failed, and the clock in between.
+  useEffect(() => setNow(Date.now()), [live.readAt, live.failedAt]);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -111,6 +111,7 @@ function Console() {
           look={look}
           pack={live.pack}
           moves={live.moves}
+          arrivals={live.arrivals}
           selected={selected}
           onSelect={select}
           showProject={scope === 'all' && live.projects.length > 1}

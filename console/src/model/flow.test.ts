@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { AttentionItem } from '../api/types';
 import {
+  arrivalsBetween,
   asksYou,
   backKey,
+  crossed,
   flowStats,
+  stuck,
   issueNumber,
   matches,
   mergePacks,
@@ -77,7 +80,9 @@ const item = (key: string, state: TicketState, runs: ItemInput['runs'], extra: P
   ended: null,
   ...extra,
 });
-const ticket = (i: ItemInput, asks: AttentionItem[] = []) => toTicket(codebase, i, pack, undefined, asks);
+/** The time of the readings below: seconds after the runs of 2026-01-01T10:05, long after the others. */
+const NOW = Date.parse('2026-01-01T10:05:20Z');
+const ticket = (i: ItemInput, asks: AttentionItem[] = [], now = NOW) => toTicket(codebase, i, pack, undefined, asks, now);
 
 describe('readPack', () => {
   it('keeps the stages of the four known groups, in their declared order', () => {
@@ -122,9 +127,65 @@ describe('toTicket', () => {
     expect(t.column).toBe('merged');
     expect(t.changeUrl).toBe('https://github.com/acme/palette/pull/17');
   });
-  it('takes a ticket off the flow once it rests or is done with nothing merged', () => {
+  it('takes a ticket off the flow once it was ended, or is done with nothing merged', () => {
     expect(ticket(item('issue-7', 'done', [run('close', '2026-01-01T10:00:00Z')], { ended: { reason: 'dropped' } })).column).toBeNull();
-    expect(ticket(item('issue-8', 'resting', [run('triage', '2026-01-01T10:00:00Z')])).column).toBeNull();
+    expect(ticket(item('issue-8', 'resting', [run('triage', '2026-01-01T10:00:00Z')], { ended: { reason: 'closed by hand' } })).column).toBeNull();
+    expect(ticket(item('issue-9', 'done', [run('triage', '2026-01-01T10:00:00Z')])).column).toBeNull();
+  });
+  it('keeps a ticket on its card for the seconds it rests between two runs', () => {
+    // What Archon 0.18.0 answers between a run that completed and the start of the next one.
+    const between = ticket(item('issue-17', 'resting', [run('order', '2026-01-01T10:00:00Z'), run('stage-build', '2026-01-01T10:05:00Z', { completedAt: '2026-01-01T10:05:10Z' })]));
+    expect(between.column).toBe('build');
+    expect(between.stage?.label).toBe('Build');
+    expect(between.rest).toBe('between');
+    expect(needsYou(between)).toBe(false);
+  });
+  it('takes a rest that lasts as a ticket going nowhere: it stays in sight and needs someone', () => {
+    const runs = [run('order', '2026-01-01T10:00:00Z'), run('stage-build', '2026-01-01T10:05:00Z', { completedAt: '2026-01-01T10:05:10Z' })];
+    const late = ticket(item('issue-17', 'resting', runs), [], Date.parse('2026-01-01T10:08:00Z'));
+    expect(late.column).toBe('build');
+    expect(late.rest).toBe('idle');
+    expect(needsYou(late)).toBe(true);
+    // A ticket Archon knows but that never ran waits at the door, and nothing will start it.
+    const never = ticket(item('issue-18', 'resting', []));
+    expect([never.column, never.rest]).toEqual(['intake', 'idle']);
+  });
+  it('reads a ticket whose run was stopped as stopped, at once: nothing follows a cancelled run', () => {
+    const stopped = ticket(item('issue-19', 'resting', [run('stage-check', '2026-01-01T10:05:00Z', { status: 'cancelled', completedAt: '2026-01-01T10:05:15Z' })]));
+    expect([stopped.column, stopped.rest]).toEqual(['check', 'stopped']);
+    expect(needsYou(stopped)).toBe(true);
+    expect(stuck(stopped)).toBe(true);
+  });
+  it('leaves alone a ticket whose work goes on in the tickets it was split into', () => {
+    const parent = ticket(item('issue-20', 'resting', [run('triage', '2026-01-01T09:00:00Z')], { links: [{ kind: 'part_of', direction: 'incoming', ended: null }] }));
+    expect([parent.column, parent.rest]).toEqual(['intake', 'parts']);
+    expect(needsYou(parent)).toBe(false);
+    // A part link that ended, or one that points the other way, makes no parent of it.
+    const alone = ticket(item('issue-21', 'resting', [run('triage', '2026-01-01T09:00:00Z')], { links: [{ kind: 'part_of', direction: 'incoming', ended: { at: 'x' } }, { kind: 'part_of', direction: 'outgoing', ended: null }] }));
+    expect(alone.rest).toBe('idle');
+  });
+  it('says nothing about rest for a ticket that does not rest, is merged or left the flow', () => {
+    expect(ticket(item('issue-1', 'running', [run('plan', '2026-01-01T10:05:00Z', { status: 'running', completedAt: null })])).rest).toBeNull();
+    expect(ticket(item('issue-2', 'resting', [run('land', '2026-01-01T09:00:00Z')], { merged: { change: null, at: '2026-01-01T09:01:00Z' } })).rest).toBeNull();
+    expect(ticket(item('issue-3', 'resting', [run('triage', '2026-01-01T09:00:00Z')], { ended: { reason: 'closed by hand' } })).rest).toBeNull();
+  });
+  it('lets an end hold only until a run starts after it', () => {
+    const end = { reason: 'closed by hand', at: '2026-01-01T09:30:00Z' };
+    // Ended, then started again: between its new runs it must stay in sight like any other ticket.
+    const again = ticket(item('issue-8', 'resting', [run('triage', '2026-01-01T09:00:00Z'), run('plan', '2026-01-01T10:05:00Z', { completedAt: '2026-01-01T10:05:10Z' })], { ended: end }));
+    expect([again.column, again.rest]).toEqual(['build', 'between']);
+    // Ended after its last run: off the flow.
+    expect(ticket(item('issue-9', 'resting', [run('triage', '2026-01-01T09:00:00Z')], { ended: end })).column).toBeNull();
+    // Anything live stays on the flow whatever end it carries.
+    expect(ticket(item('issue-10', 'running', [run('triage', '2026-01-01T09:00:00Z', { status: 'running', completedAt: null })], { ended: end })).column).toBe('intake');
+  });
+  it('sends a ticket whose next start is held back to the card it goes to', () => {
+    const held = ticket(item('issue-22', 'queued', [run('stage-build', '2026-01-01T10:00:00Z')], { held: [{ workflow: `${P}:stage-check` }] }));
+    expect(held.column).toBe('check');
+  });
+  it('keeps a ticket on its card while its next start is held or pending', () => {
+    // A start held behind the queue: Archon reads `queued` with an empty queue, the last run still the standing one.
+    expect(ticket(item('issue-17', 'queued', [run('stage-check', '2026-01-01T10:00:00Z'), run('landgate', '2026-01-01T10:05:00Z')])).column).toBe('merge');
   });
   it('keeps a failed or stopped ticket on its card', () => {
     expect(ticket(item('issue-3', 'failed', [run('stage-check', '2026-01-01T10:00:00Z', { status: 'failed' })])).column).toBe('check');
@@ -176,9 +237,9 @@ describe('toTicket', () => {
   });
   it('names the host its links may point to', () => {
     expect(ticket(item('issue-34', 'running', [run('plan', '2026-01-01T10:00:00Z')])).forgeHost).toBe('github.com');
-    expect(toTicket({ id: 'cb2', name: 'acme/x', repository_url: null }, item('issue-1', 'running', []), pack, undefined, []).forgeHost).toBeNull();
+    expect(toTicket({ id: 'cb2', name: 'acme/x', repository_url: null }, item('issue-1', 'running', []), pack, undefined, [], NOW).forgeHost).toBeNull();
     const withLogin = { id: 'cb3', name: 'acme/x', repository_url: 'https://x-access-token:secret@git.example:8443/acme/x.git' };
-    expect(toTicket(withLogin, item('issue-1', 'running', []), pack, undefined, []).forgeHost).toBe('git.example:8443');
+    expect(toTicket(withLogin, item('issue-1', 'running', []), pack, undefined, [], NOW).forgeHost).toBe('git.example:8443');
   });
   it('keeps on the flow a ticket whose state this version does not know', () => {
     const t = ticket(item('issue-35', 'brand-new-state' as TicketState, [run('stage-check', '2026-01-01T10:00:00Z')]));
@@ -210,7 +271,7 @@ describe('toTicket', () => {
     ]);
   });
   it('uses the title and link the forge gave, and the raw key for anything that is no issue', () => {
-    const t = toTicket(codebase, item('order-abc', 'running', [run('order', '2026-01-01T10:00:00Z')]), pack, { title: 'Sort swatches', url: 'https://github.com/acme/palette/issues/18' }, []);
+    const t = toTicket(codebase, item('order-abc', 'running', [run('order', '2026-01-01T10:00:00Z')]), pack, { title: 'Sort swatches', url: 'https://github.com/acme/palette/issues/18' }, [], NOW);
     expect(t.label).toBe('order-abc');
     expect(t.url).toBe('https://github.com/acme/palette/issues/18');
     expect(t.title).toBe('Sort swatches');
@@ -306,8 +367,18 @@ describe('flowStats', () => {
   });
 });
 
+describe('order inside a card', () => {
+  it('keeps a ticket between two runs where a running one sits, and puts a stuck one with the stopped', () => {
+    const queued = ticket(item('issue-1', 'queued', [run('order', '2026-01-01T10:04:00Z')], { queued: [{ workflow: `${P}:plan`, queuedAt: '2026-01-01T10:05:19Z' }] }));
+    const between = ticket(item('issue-2', 'resting', [run('plan', '2026-01-01T10:05:00Z', { completedAt: '2026-01-01T10:05:10Z' })]));
+    const running = ticket(item('issue-3', 'running', [run('plan', '2026-01-01T10:04:00Z', { status: 'running', completedAt: null })]));
+    const stopped = ticket(item('issue-4', 'resting', [run('plan', '2026-01-01T10:03:00Z', { status: 'cancelled', completedAt: '2026-01-01T10:03:30Z' })]));
+    expect(ticketsOf([queued, between, running, stopped], 'build').map((t) => t.label)).toEqual(['#4', '#2', '#3', '#1']);
+  });
+});
+
 describe('search, progress and moves', () => {
-  const t = toTicket(codebase, item('issue-18', 'waiting', [run('order', '2026-01-01T10:00:00Z'), run('landgate', '2026-01-01T11:00:00Z')]), pack, { title: 'Sort swatches by hue', url: null }, []);
+  const t = toTicket(codebase, item('issue-18', 'waiting', [run('order', '2026-01-01T10:00:00Z'), run('landgate', '2026-01-01T11:00:00Z')]), pack, { title: 'Sort swatches by hue', url: null }, [], NOW);
   it('finds a ticket by number, title or project, whatever the case', () => {
     expect(matches(t, '')).toBe(true);
     expect(matches(t, '#18')).toBe(true);
@@ -324,6 +395,30 @@ describe('search, progress and moves', () => {
     expect(movesBetween(before, [t])).toEqual([{ uid: t.uid, label: '#18', from: 'check', to: 'merge' }]);
     expect(movesBetween(new Map(), [t])).toEqual([]);
     expect(movesBetween(new Map([[t.uid, 'merge' as const]]), [t])).toEqual([]);
+  });
+  it('tells a rest between two runs from a move: the card does not change, so nothing is reported', () => {
+    const running = ticket(item('issue-17', 'running', [run('plan', '2026-01-01T10:00:00Z', { status: 'running', completedAt: null })]));
+    const resting = ticket(item('issue-17', 'resting', [run('plan', '2026-01-01T10:00:00Z')]));
+    const next = ticket(item('issue-17', 'running', [run('plan', '2026-01-01T10:00:00Z'), run('stage-check', '2026-01-01T10:05:00Z', { status: 'running', completedAt: null })]));
+    const seen = (t: typeof running) => new Map([[t.uid, t.column]]);
+    expect(movesBetween(seen(running), [resting])).toEqual([]);
+    expect(movesBetween(seen(resting), [next])).toEqual([{ uid: next.uid, label: '#17', from: 'build', to: 'check' }]);
+  });
+  it('names the tickets that came on the flow since the reading before', () => {
+    const gone = ticket(item('issue-19', 'done', [run('close', '2026-01-01T10:00:00Z')]));
+    expect(arrivalsBetween(new Map(), [t, gone])).toEqual([t.uid]);
+    expect(arrivalsBetween(new Map([[t.uid, null]]), [t])).toEqual([t.uid]);
+    expect(arrivalsBetween(new Map([[t.uid, 'check' as const]]), [t])).toEqual([]);
+  });
+  it('lists the arrows a move goes along, and none for a move back', () => {
+    expect(crossed('build', 'check')).toEqual([['build', 'check']]);
+    expect(crossed('intake', 'check')).toEqual([
+      ['intake', 'build'],
+      ['build', 'check'],
+    ]);
+    expect(crossed('merge', 'merged')).toEqual([['merge', 'merged']]);
+    expect(crossed('check', 'build')).toEqual([]);
+    expect(crossed('build', 'build')).toEqual([]);
   });
   it('reports nothing for a ticket that enters or leaves the flow', () => {
     const gone = ticket(item('issue-18', 'done', [run('close', '2026-01-01T10:00:00Z')]));

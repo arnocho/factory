@@ -24,8 +24,13 @@ export const MOVED_WORD: Record<Exclude<ColumnId, 'intake'>, string> = {
 };
 
 export type TicketState = 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
-/** States in which nothing more happens on a ticket: every other state keeps it on the flow. */
-const OFF_FLOW: ReadonlySet<string> = new Set<TicketState>(['done', 'resting']);
+/**
+ * Why nothing runs on a ticket that rests on the flow: it is between two runs, its last run was stopped,
+ * nothing followed its last run, or its work goes on in the tickets it was split into.
+ */
+export type Rest = 'between' | 'stopped' | 'idle' | 'parts';
+/** How long a ticket may rest after a run before it is taken as going nowhere by itself. Archon starts the next run within seconds. */
+export const REST_MS = 120_000;
 
 export interface Stage {
   /** The workflow name runs carry, pack included. */
@@ -129,9 +134,13 @@ export interface ItemInput {
     changeSize?: { files: number } | null;
   }[];
   queued: readonly { workflow: string | null; queuedAt: string }[];
+  /** Starts Archon received and holds back for now. */
+  held?: readonly { workflow: string | null }[];
+  /** Links to other items; an incoming `part_of` that has not ended is a part this item was split into. */
+  links?: readonly { kind: string; direction: string; ended?: unknown }[];
   answers: readonly unknown[];
   merged: { change: string | null; at: string } | null;
-  ended: { reason: string | null } | null;
+  ended: { reason: string | null; at?: string | null } | null;
 }
 
 export interface TicketRun {
@@ -174,6 +183,8 @@ export interface Ticket {
   /** The host of the project's repository: the only host a ticket's links may point to. */
   forgeHost: string | null;
   state: TicketState;
+  /** Set for a ticket that rests on the flow, as of the reading it comes from. */
+  rest: Rest | null;
   /** The card it sits on, or null once nothing more happens on it and nothing was merged. */
   column: ColumnId | null;
   stage: Stage | null;
@@ -238,6 +249,8 @@ export function toTicket(
   pack: Pack,
   subject: Subject | undefined,
   asks: readonly AttentionItem[],
+  /** The time of the reading, in milliseconds: it tells a rest between two runs from a rest that lasts. */
+  now: number,
 ): Ticket {
   // Oldest first, whatever the order Archon sent them in.
   const runs: TicketRun[] = [...item.runs]
@@ -260,14 +273,20 @@ export function toTicket(
   const state = item.standing.state;
   const standing = runs.find((r) => r.id === item.standing.runId);
   const lastInFlow = [...runs].reverse().find((r) => r.stage);
-  const queuedFor = item.queued.map((q) => (q.workflow ? pack.stages.get(q.workflow) : undefined)).find((s) => s !== undefined);
+  // A start in the queue and a start held back both say where the ticket goes next.
+  const queuedFor = [...item.queued, ...(item.held ?? [])].map((q) => (q.workflow ? pack.stages.get(q.workflow) : undefined)).find((s) => s !== undefined);
   // A ticket that waits in the queue sits where it is going, not where it last ran.
   const stage = (state === 'queued' ? queuedFor : undefined) ?? standing?.stage ?? lastInFlow?.stage ?? queuedFor ?? null;
 
+  // Off the flow: a ticket Archon calls done with nothing merged, or one at rest that somebody ended. A ticket at
+  // rest that nobody ended stays on its card: Archon reads it so for the seconds between two runs, and it must not
+  // vanish then. Anything live stays too, and so does a state this version does not know: better shown than lost.
+  // An end holds until a run starts after it.
+  const endAt = ms(item.ended?.at);
+  const ended = item.ended !== null && !(endAt > 0 && item.runs.some((r) => ms(r.startedAt) > endAt));
   let column: ColumnId | null = null;
   if (item.merged) column = 'merged';
-  // A state this version does not know stays on the flow: better shown than lost.
-  else if (!OFF_FLOW.has(state)) column = stage?.column ?? 'intake';
+  else if (state !== 'done' && !(state === 'resting' && ended)) column = stage?.column ?? 'intake';
 
   const lastAt = Math.max(
     0,
@@ -275,6 +294,14 @@ export function toTicket(
     ...item.queued.map((q) => ms(q.queuedAt)),
     ms(item.merged?.at),
   );
+  let rest: Rest | null = null;
+  if (state === 'resting' && column !== null && column !== 'merged') {
+    const parts = (item.links ?? []).some((l) => l.kind === 'part_of' && l.direction === 'incoming' && !l.ended);
+    if (parts) rest = 'parts';
+    // A run that was stopped is followed by nothing; a run that completed is followed within seconds, or not at all.
+    else if (runs.at(-1)?.status === 'cancelled') rest = 'stopped';
+    else rest = now - lastAt > REST_MS ? 'idle' : 'between';
+  }
   const files = item.runs.reduce((max, r) => Math.max(max, r.changeSize?.files ?? 0), 0);
   const issue = issueNumber(item.item.key);
 
@@ -290,6 +317,7 @@ export function toTicket(
     changeUrl: item.merged?.change ?? null,
     forgeHost: hostOf(codebase.repository_url),
     state,
+    rest,
     column,
     stage,
     runId: item.standing.runId,
@@ -307,9 +335,12 @@ export function toTicket(
 /** True when the ticket holds a question only a person can answer. */
 export const asksYou = (t: Pick<Ticket, 'asks'>): boolean => t.asks.some((a) => a.kind === 'attention');
 
-/** True when the ticket needs a person: something Archon holds for them, or a run that failed or stopped. */
-export const needsYou = (t: Ticket): boolean =>
-  t.asks.length > 0 || (t.column !== null && t.column !== 'merged' && (t.state === 'failed' || t.state === 'stopped'));
+/** True for a ticket on the flow on which nothing will happen by itself: a person has to decide what becomes of it. */
+export const stuck = (t: Pick<Ticket, 'state' | 'rest' | 'column'>): boolean =>
+  t.column !== null && t.column !== 'merged' && (t.state === 'failed' || t.state === 'stopped' || t.rest === 'stopped' || t.rest === 'idle');
+
+/** True when the ticket needs a person: something Archon holds for them, or a ticket that goes nowhere by itself. */
+export const needsYou = (t: Ticket): boolean => t.asks.length > 0 || stuck(t);
 
 const STATE_RANK: Record<TicketState, number> = {
   failed: 1,
@@ -324,7 +355,13 @@ const STATE_RANK: Record<TicketState, number> = {
 /** Tickets of one card: what needs someone first, then the most recently active. */
 export function ticketsOf(tickets: readonly Ticket[], column: ColumnId): Ticket[] {
   // A state this version does not know goes last rather than breaking the list.
-  const rank = (t: Ticket): number => (asksYou(t) ? 0 : ((STATE_RANK as Record<string, number | undefined>)[t.state] ?? 9));
+  // A ticket between two runs keeps the place of a running one, so it does not jump for those seconds.
+  const rank = (t: Ticket): number => {
+    if (asksYou(t)) return 0;
+    if (t.rest === 'stopped' || t.rest === 'idle') return STATE_RANK.stopped;
+    if (t.rest) return STATE_RANK.running;
+    return (STATE_RANK as Record<string, number | undefined>)[t.state] ?? 9;
+  };
   return tickets
     .filter((t) => t.column === column)
     .sort((a, b) => {
@@ -393,4 +430,18 @@ export function movesBetween(before: ReadonlyMap<string, ColumnId | null>, after
     if (from && t.column && from !== t.column) moves.push({ uid: t.uid, label: t.label, from, to: t.column });
   }
   return moves;
+}
+
+/** Tickets on the flow now that were not on it at the reading before: new ones, and ones that came back. */
+export function arrivalsBetween(before: ReadonlyMap<string, ColumnId | null>, after: readonly Ticket[]): string[] {
+  return after.filter((t) => t.column !== null && !before.get(t.uid)).map((t) => t.uid);
+}
+
+/** The cards a move crosses, one pair per arrow, for a move that goes on along the flow. Empty for a move back. */
+export function crossed(from: ColumnId, to: ColumnId): [ColumnId, ColumnId][] {
+  const a = COLUMNS.indexOf(from);
+  const b = COLUMNS.indexOf(to);
+  const pairs: [ColumnId, ColumnId][] = [];
+  for (let i = a; i < b; i++) pairs.push([COLUMNS[i] as ColumnId, COLUMNS[i + 1] as ColumnId]);
+  return pairs;
 }

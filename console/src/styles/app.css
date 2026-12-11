@@ -65,14 +65,14 @@ a.chip:hover { color: var(--fg); }
 
 .nodes { position: relative; z-index: 1; display: flex; align-items: flex-start; gap: 58px; margin-top: 64px; }
 .node { flex: 1 1 0; min-width: 160px; max-width: 248px; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-card); box-shadow: var(--shadow-panel); overflow: hidden; }
-.node.open { border-color: var(--mauve-8); box-shadow: inset 0 2px 0 var(--accent), var(--shadow-float); }
 .node-head { display: flex; align-items: center; gap: 8px; width: 100%; height: 40px; padding: 0 10px; }
 .node-head:hover { background: var(--bg-sunken); }
 .node-head .n { font: var(--text-code); line-height: 18px; color: var(--fg-muted); }
-.node.open .node-head .n { color: var(--accent-text); }
+.node-head .chev { width: 6px; height: 6px; margin: 0 2px 0 4px; border: solid var(--fg-muted); border-width: 0 1.5px 1.5px 0; transform: translateY(1px) rotate(-45deg); transition: transform 0.15s ease; flex: none; }
+.node.open .node-head .chev { transform: translateY(-1px) rotate(45deg); }
 .node-head .t { flex: 1; font: var(--text-ui-strong); }
 .count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 9999px; background: var(--mauve-4); font: 500 11px/16px var(--font-mono); }
-.node-body { max-height: min(62vh, 560px); overflow-y: auto; }
+.node-body { position: relative; max-height: min(62vh, 560px); overflow-y: auto; }
 .t-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; width: 100%; padding: 8px 10px; border-top: 1px solid var(--border); }
 .t-row:hover { background: var(--bg-sunken); }
 .t-row .id { font: var(--text-code); line-height: 20px; color: var(--fg); }
@@ -80,6 +80,13 @@ a.chip:hover { color: var(--fg); }
 .t-row .ti.none { color: var(--fg-muted); }
 .t-row .pj { grid-column: 1 / -1; font: 400 11px/16px var(--font-mono); color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t-row.sel, .t-row.sel:hover { background: var(--selected-tint); box-shadow: inset 2px 0 0 var(--accent); }
+/* A row whose ticket just got there. While its token rides the arrow the row is a pale mark of where it will land,
+   then it shows in full; a ticket that came from outside the flow shows at once. */
+.t-row.arriving { animation: land 0.4s ease-out 1.15s backwards, glow 1.8s ease-out 1.15s; }
+.t-row.entering { animation: enter 0.4s ease-out backwards, glow 2.6s ease-out; }
+@keyframes land { from { opacity: 0.28; } }
+@keyframes enter { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes glow { from, 35% { background-color: var(--selected-tint); box-shadow: inset 2px 0 0 var(--accent); } }
 .more { display: block; width: 100%; padding: 6px 10px; border-top: 1px solid var(--border); font: var(--text-small); color: var(--fg-muted); }
 button.more:hover { color: var(--fg); background: var(--bg-sunken); }
 .b-step { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 10px; border-top: 1px solid var(--border); background: var(--bg-page); font: 400 11px/16px var(--font-mono); color: var(--fg-muted); white-space: nowrap; }
@@ -90,23 +97,27 @@ button.more:hover { color: var(--fg); background: var(--bg-sunken); }
 
 svg.edges { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .edge { fill: none; stroke: var(--mauve-8); stroke-width: 1.5; }
-.edge.live { stroke: var(--accent); }
 .edge.back { stroke: var(--mauve-9); stroke-dasharray: 4 5; }
+/* An arrow a ticket rides right now: accent, with dashes that run the way the ticket goes. */
+.edge.live { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 4; animation: march 0.5s linear infinite; }
+@keyframes march { from { stroke-dashoffset: 9; } to { stroke-dashoffset: 0; } }
 .mk { fill: var(--mauve-8); }
 .mk.live { fill: var(--accent); }
 .mk.back { fill: var(--mauve-11); }
 .elabel { position: absolute; z-index: 2; transform: translate(-50%, -50%); padding: 1px 7px; border-radius: 9999px; background: var(--bg-page); box-shadow: inset 0 0 0 1px var(--border); font: var(--text-code); line-height: 18px; color: var(--fg-muted); white-space: nowrap; }
 .elabel.zero { color: var(--fg-faint); }
 .token { position: absolute; z-index: 3; transform: translate(-50%, -50%); display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--radius-control); background: var(--accent); color: var(--fg-on-accent); font: 700 11px/16px var(--font-mono); box-shadow: 0 0 0 4px rgb(255 87 10 / 0.16); white-space: nowrap; }
-.token.moving { left: var(--x1); top: var(--y1); animation: travel 1.8s cubic-bezier(0.45, 0, 0.2, 1) both, leave 0.6s ease-in 4.4s both; }
-@keyframes travel { from { left: var(--x0); top: var(--y0); } to { left: var(--x1); top: var(--y1); } }
-@keyframes leave { to { opacity: 0; } }
+/* A token rides the arrow from its card to the next one: its line is given as the arrow's own path.
+   It runs under the cards, so it comes out from behind the one it leaves and slips behind the one it reaches. */
+.token.moving { z-index: 0; left: 0; top: 0; transform: none; offset-rotate: 0deg; offset-anchor: 50% 50%; animation: ride 1.5s cubic-bezier(0.45, 0, 0.2, 1) both; }
+.token.moving.over { z-index: 3; }
+@keyframes ride { from { offset-distance: 0%; opacity: 0; } 12%, 86% { opacity: 1; } to { offset-distance: 100%; opacity: 0; } }
 
 .legend { position: sticky; left: 0; bottom: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; width: fit-content; max-width: 100%; margin: -44px 0 0; padding: 12px 20px 14px; font: var(--text-small); color: var(--fg-muted); pointer-events: none; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .legend i.l { width: 22px; height: 0; border-top: 1.5px solid var(--mauve-8); }
 .legend i.l.b { border-top-style: dashed; border-top-color: var(--mauve-9); }
-.legend i.oc { width: 14px; height: 11px; border: 1px solid var(--border-strong); border-top: 2px solid var(--accent); border-radius: 2px; background: var(--bg-raised); }
+.legend i.st { width: 8px; height: 4px; border-radius: 1px; background: var(--accent); }
 .legend .token { position: static; transform: none; box-shadow: none; }
 
 /* Side panel */
@@ -182,7 +193,10 @@ button.pick:hover { border-color: var(--border-control); }
 
 @media (prefers-reduced-motion: reduce) {
   .chip.run::before { animation: none; }
-  .token.moving { animation: leave 0.6s ease-in 4.4s both; }
+  .token.moving { display: none; }
+  .t-row.arriving, .t-row.entering { animation: glow 2.6s step-end; }
+  .edge.live { animation: none; }
+  .node-head .chev { transition: none; }
 }
 
 .tripped { height: 100%; display: grid; gap: 12px; place-content: center; justify-items: start; padding: 24px; }

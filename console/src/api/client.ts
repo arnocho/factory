@@ -51,6 +51,8 @@ async function call<T>(path: string, init: CallInit = {}): Promise<T> {
           ? { accept: 'application/json' }
           : { accept: 'application/json', 'content-type': 'application/json' },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      // What Archon answers is read each time: a browser's copy would show the factory as it was.
+      cache: 'no-store',
       signal: init.signal,
     });
   } catch (e) {

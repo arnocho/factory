@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   asksYou,
   backKey,
+  crossed,
   sameStage,
   COLUMN_LABEL,
   COLUMNS,
@@ -21,7 +22,36 @@ import { StateChip } from './Chip';
 
 const WEEK_MS = 7 * 24 * 3600 * 1000;
 const SHOWN = 4;
-const TOKEN_MS = 5200;
+/** How long a ticket rides its arrow, and how long its row stays marked once it is on its new card. */
+const TOKEN_MS = 1700;
+const MARK_MS = 3200;
+/** Tokens that ride the same arrow at the same reading set off one after the other. */
+const STAGGER_MS = 220;
+const CARDS_KEY = 'kalvis.cards';
+
+/** How a row shows that its ticket just got there: after a ride along an arrow, or from outside the flow. */
+type Mark = 'arriving' | 'entering';
+
+/** Whether each card is open, for the cards whose head was clicked. The others follow their kind: open when they have steps. */
+type Cards = Partial<Record<ColumnId, boolean>>;
+
+function readCards(): Cards {
+  const cards: Cards = {};
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(CARDS_KEY) ?? '{}');
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const column of COLUMNS) {
+        const open = (raw as Record<string, unknown>)[column];
+        if (typeof open === 'boolean') cards[column] = open;
+      }
+    }
+  } catch {
+    // Nothing kept, or nothing readable: every card follows its kind.
+  }
+  return cards;
+}
+
+const still = (): boolean => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 interface Box {
   x: number;
@@ -32,9 +62,18 @@ interface Box {
 
 interface Token {
   id: number;
+  uid: string;
   label: string;
   from: ColumnId;
   to: ColumnId;
+  /** How long it waits before it sets off, in milliseconds. */
+  delay: number;
+}
+
+/** A row's mark, with the reading it came from: a later reading's mark is not taken off by an earlier one's timer. */
+interface Marked {
+  mark: Mark;
+  batch: number;
 }
 
 interface FlowProps {
@@ -53,6 +92,8 @@ interface FlowProps {
   look: number;
   pack: Pack;
   moves: Move[];
+  /** Tickets that came on the flow at the last reading. */
+  arrivals: string[];
   selected: string | null;
   onSelect: (uid: string) => void;
   showProject: boolean;
@@ -60,14 +101,30 @@ interface FlowProps {
 }
 
 export function Flow(props: FlowProps) {
-  const { scope, tickets, pack, moves, selected, onSelect, now } = props;
-  const [open, setOpen] = useState<ColumnId | null>(null);
+  const { scope, tickets, pack, moves, arrivals, selected, onSelect, now } = props;
+  const [cards, setCards] = useState(readCards);
   const sheet = useRef<HTMLDivElement>(null);
   const nodes = useRef<(HTMLElement | null)[]>([]);
   const [boxes, setBoxes] = useState<Box[]>([]);
   const [tokens, setTokens] = useState<Token[]>([]);
+  const [marks, setMarks] = useState<ReadonlyMap<string, Marked>>(new Map());
   const nextToken = useRef(1);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  // The row that holds the keyboard focus while the cards are drawn again: a card gives it the focus back when
+  // moving the row took it away.
+  const focused = useRef<string | null>(null);
+  focused.current = null;
+
+  const setOpen = (column: ColumnId, open: boolean) =>
+    setCards((was) => {
+      const next = { ...was, [column]: open };
+      try {
+        localStorage.setItem(CARDS_KEY, JSON.stringify(next));
+      } catch {
+        // A browser that keeps nothing still opens and closes the cards.
+      }
+      return next;
+    });
 
   // Where the five cards sit, so the arrows can be drawn between them.
   useLayoutEffect(() => {
@@ -90,23 +147,53 @@ export function Flow(props: FlowProps) {
     return () => observer.disconnect();
   }, []);
 
-  // A ticket on screen that changed card since the last reading travels along the flow, then leaves.
-  // Each batch has its own timer: the next reading must not cancel the departure of this one's tokens.
+  // A ticket on screen that changed card since the last reading rides the arrow to its new card, where its row
+  // shows up as the token lands. A ticket that came on the flow gets its row marked, with no ride.
+  // Each batch has its own timers: the next reading must not cancel the departure of this one's tokens.
   const visible = useRef(new Set<string>());
   visible.current = new Set(tickets.map((t) => t.uid));
-  useEffect(() => {
-    const fresh = moves
-      .filter((m) => visible.current.has(m.uid))
-      .slice(0, 6)
-      .map((m) => ({ id: nextToken.current++, label: m.label, from: m.from, to: m.to }));
-    if (fresh.length === 0) return;
-    setTokens((t) => [...t, ...fresh]);
-    const ids = new Set(fresh.map((t) => t.id));
+  const later = (ms: number, run: () => void) => {
     const timer = setTimeout(() => {
       timers.current.delete(timer);
-      setTokens((t) => t.filter((x) => !ids.has(x.id)));
-    }, TOKEN_MS);
+      run();
+    }, ms);
     timers.current.add(timer);
+  };
+  // Before the screen is painted: a row must not flash on its new card before its token sets off.
+  useLayoutEffect(() => {
+    const moved = moves.filter((m) => visible.current.has(m.uid));
+    const came = arrivals.filter((uid) => visible.current.has(uid));
+    if (moved.length === 0 && came.length === 0) return;
+    // Six tokens at most ride at once, and none without motion: the other rows are simply there, marked like a
+    // ticket that came in.
+    const sameArrow = new Map<string, number>();
+    const ride: Token[] = (still() ? [] : moved.slice(0, 6)).map((m) => {
+      const arrow = `${m.from}>${m.to}`;
+      const ahead = sameArrow.get(arrow) ?? 0;
+      sameArrow.set(arrow, ahead + 1);
+      return { id: nextToken.current++, uid: m.uid, label: m.label, from: m.from, to: m.to, delay: ahead * STAGGER_MS };
+    });
+    const batch = nextToken.current++;
+    const marked = new Map<string, Mark>([...came, ...moved.map((m) => m.uid)].map((uid) => [uid, 'entering']));
+    for (const t of ride) marked.set(t.uid, 'arriving');
+    setMarks((m) => {
+      const next = new Map(m);
+      for (const [uid, mark] of marked) next.set(uid, { mark, batch });
+      return next;
+    });
+    const longest = Math.max(0, ...ride.map((t) => t.delay));
+    later(MARK_MS + longest, () =>
+      setMarks((m) => {
+        const next = new Map(m);
+        for (const uid of marked.keys()) if (next.get(uid)?.batch === batch) next.delete(uid);
+        return next;
+      }),
+    );
+    if (ride.length === 0) return;
+    setTokens((t) => [...t, ...ride]);
+    const ids = new Set(ride.map((t) => t.id));
+    later(TOKEN_MS + longest, () => setTokens((t) => t.filter((x) => !ids.has(x.id))));
+    // One batch per reading: `moves` and `arrivals` change together, so `moves` alone says when to run.
   }, [moves]);
   useEffect(() => {
     const all = timers.current;
@@ -118,7 +205,8 @@ export function Flow(props: FlowProps) {
   const stats = useMemo(() => flowStats(scope, now - WEEK_MS), [scope, now]);
   const byColumn = useMemo(() => COLUMNS.map((c) => ticketsOf(tickets, c)), [tickets]);
   const inFlow = scope.filter((t) => t.column && t.column !== 'merged');
-  const count = (state: Ticket['state']) => inFlow.filter((t) => t.state === state && !asksYou(t)).length;
+  // A ticket between two runs still counts as running: the figure does not dip for those seconds.
+  const count = (state: Ticket['state']) => inFlow.filter((t) => (t.state === state || (state === 'running' && t.rest === 'between')) && !asksYou(t)).length;
   const matching = tickets.filter((t) => t.column !== null).length;
 
   const measured = boxes.length === COLUMNS.length && boxes.every((b) => b.w > 0);
@@ -132,7 +220,29 @@ export function Flow(props: FlowProps) {
     }
   }
   const depth = (k: number): number => depths[k] ?? 0;
-  const liveEdges = new Set(tokens.map((t) => `${t.from}>${t.to}`));
+  // The arrows a token rides right now: every arrow between its two cards, or the loop that sends it back.
+  const liveEdges = new Set(tokens.flatMap((t) => [`${t.from}>${t.to}`, ...crossed(t.from, t.to).map(([a, b]) => `${a}>${b}`)]));
+  const loop = (k: number): string => {
+    const e = backs[k] as (typeof backs)[number];
+    const from = boxes[KINDS.indexOf(e.from)] as Box;
+    const to = boxes[KINDS.indexOf(e.to)] as Box;
+    const x1 = from.x + from.w / 2 - 16;
+    const x2 = to.x + to.w / 2 + 16;
+    const y1 = from.y + from.h + 2;
+    const y2 = to.y + to.h + 5;
+    const dep = bend(y1, y2, depth(k));
+    return `M${x1},${y1} C${x1},${dep} ${x2},${dep} ${x2},${y2}`;
+  };
+  /** The line a token follows: the loop that sends it back when the flow draws one, else straight between its cards. */
+  const route = (t: Token): { d: string; loop: boolean } | null => {
+    const a = boxes[COLUMNS.indexOf(t.from)];
+    const b = boxes[COLUMNS.indexOf(t.to)];
+    if (!a || !b) return null;
+    const k = backs.findIndex((e) => e.from === t.from && e.to === t.to);
+    if (k !== -1) return { d: loop(k), loop: true };
+    const y = a.y + 20;
+    return { d: COLUMNS.indexOf(t.to) > COLUMNS.indexOf(t.from) ? `M${a.x + a.w},${y} L${b.x},${y}` : `M${a.x},${y} L${b.x + b.w},${y}`, loop: false };
+  };
 
   const { waiting, look } = props;
   let title = 'Nothing waits on you';
@@ -179,16 +289,21 @@ export function Flow(props: FlowProps) {
         </div>
 
         <div className="nodes">
-          {COLUMNS.map((column, i) => (
+          {COLUMNS.map((column, i) => {
+            const stages = column === 'merged' ? [] : stagesOf(pack, column);
+            const open = cards[column] ?? stages.length > 0;
+            return (
             <StageCard
               key={column}
               index={i}
               column={column}
               tickets={byColumn[i] ?? []}
-              stages={column === 'merged' ? [] : stagesOf(pack, column)}
+              stages={stages}
               ready={props.ready}
-              open={open === column}
-              onToggle={() => setOpen((o) => (o === column ? null : column))}
+              open={open}
+              onToggle={() => setOpen(column, !open)}
+              marks={marks}
+              focused={focused}
               selected={selected}
               onSelect={onSelect}
               showProject={props.showProject}
@@ -196,7 +311,8 @@ export function Flow(props: FlowProps) {
                 nodes.current[i] = el;
               }}
             />
-          ))}
+            );
+          })}
         </div>
 
         {measured && (
@@ -223,14 +339,8 @@ export function Flow(props: FlowProps) {
                 );
               })}
               {backs.map((e, k) => {
-                const from = boxes[KINDS.indexOf(e.from)] as Box;
-                const to = boxes[KINDS.indexOf(e.to)] as Box;
-                const x1 = from.x + from.w / 2 - 16;
-                const x2 = to.x + to.w / 2 + 16;
-                const y1 = from.y + from.h + 2;
-                const y2 = to.y + to.h + 5;
-                const dep = bend(y1, y2, depth(k));
-                return <path key={backKey(e.from, e.to)} className="edge back" d={`M${x1},${y1} C${x1},${dep} ${x2},${dep} ${x2},${y2}`} markerEnd="url(#kv-arrow-back)" />;
+                const live = liveEdges.has(`${e.from}>${e.to}`);
+                return <path key={backKey(e.from, e.to)} className={live ? 'edge back live' : 'edge back'} d={loop(k)} markerEnd={`url(#kv-arrow-${live ? 'live' : 'back'})`} />;
               })}
             </svg>
             {boxes.slice(0, -1).map((b, i) => {
@@ -255,11 +365,11 @@ export function Flow(props: FlowProps) {
               );
             })}
             {tokens.map((t) => {
-              const path = travel(boxes, t.from, t.to);
-              if (!path) return null;
-              const style = { '--x0': `${path.x0}px`, '--y0': `${path.y}px`, '--x1': `${path.x1}px`, '--y1': `${path.y}px` } as React.CSSProperties;
+              const line = route(t);
+              if (!line) return null;
+              // A token on a loop runs in the open, over the loop's label; one between two cards slips under them.
               return (
-                <span key={t.id} className="token moving" style={style}>
+                <span key={t.id} className={line.loop ? 'token moving over' : 'token moving'} style={{ offsetPath: `path("${line.d}")`, animationDelay: `${t.delay}ms` }}>
                   {t.label}
                 </span>
               );
@@ -281,8 +391,8 @@ export function Flow(props: FlowProps) {
           moving right now
         </span>
         <span>
-          <i className="oc" />
-          open stage
+          <i className="st" />
+          step in progress
         </span>
         <span>counts over the last 7 days</span>
       </div>
@@ -293,18 +403,6 @@ export function Flow(props: FlowProps) {
 /** The control depth that makes a loop's lowest point sit at `lowest`, whatever the two ends. */
 function bend(y1: number, y2: number, lowest: number): number {
   return (lowest - 0.125 * y1 - 0.125 * y2) / 0.75;
-}
-
-/** A token leaves the edge of its card and stops in the gap just before the card it goes to. */
-function travel(boxes: Box[], from: ColumnId, to: ColumnId): { x0: number; x1: number; y: number } | null {
-  const a = boxes[COLUMNS.indexOf(from)];
-  const b = boxes[COLUMNS.indexOf(to)];
-  if (!a || !b) return null;
-  const forward = COLUMNS.indexOf(to) > COLUMNS.indexOf(from);
-  const before = boxes[COLUMNS.indexOf(to) + (forward ? -1 : 1)] ?? a;
-  const x0 = forward ? a.x + a.w + 16 : a.x - 16;
-  const x1 = forward ? (before.x + before.w + b.x) / 2 : (b.x + b.w + before.x) / 2;
-  return { x0, x1, y: a.y + 20 };
 }
 
 function stagesOf(pack: Pack, column: Kind): Stage[] {
@@ -319,14 +417,33 @@ interface StageCardProps {
   ready: boolean;
   open: boolean;
   onToggle: () => void;
+  marks: ReadonlyMap<string, Marked>;
+  /** The row that held the keyboard focus when the cards were last drawn, shared by the five cards. */
+  focused: { current: string | null };
   selected: string | null;
   onSelect: (uid: string) => void;
   showProject: boolean;
   setRef: (el: HTMLElement | null) => void;
 }
 
-function StageCard({ index, column, tickets, stages, ready, open, onToggle, selected, onSelect, showProject, setRef }: StageCardProps) {
-  const row = (t: Ticket) => <TicketRow key={t.uid} ticket={t} selected={t.uid === selected} onSelect={onSelect} showProject={showProject} />;
+function StageCard({ index, column, tickets, stages, ready, open, onToggle, marks, focused, selected, onSelect, showProject, setRef }: StageCardProps) {
+  const rows = useRef(new Map<string, HTMLElement>());
+  // Before the rows are moved: which one holds the focus, if it is one of this card's.
+  for (const [uid, el] of rows.current) if (el === document.activeElement) focused.current = uid;
+  const row = (t: Ticket) => (
+    <TicketRow
+      key={t.uid}
+      ticket={t}
+      mark={marks.get(t.uid)?.mark}
+      selected={t.uid === selected}
+      onSelect={onSelect}
+      showProject={showProject}
+      setRef={(el) => {
+        if (el) rows.current.set(t.uid, el);
+        else rows.current.delete(t.uid);
+      }}
+    />
+  );
   // The selected ticket stays in sight even when the card shows its first few only.
   const first = tickets.slice(0, SHOWN);
   const picked = tickets.find((t) => t.uid === selected);
@@ -334,30 +451,50 @@ function StageCard({ index, column, tickets, stages, ready, open, onToggle, sele
   const hidden = tickets.length - shown.length;
   const unplaced = tickets.filter((t) => !stages.some((s) => sameStage(s, t.stage)));
 
+  // A ticket that goes on to another step of the same card slides from where its row was to where it is now.
+  const seen = useRef(new Map<string, { top: number; stage: string | null }>());
+  useLayoutEffect(() => {
+    const next = new Map<string, { top: number; stage: string | null }>();
+    for (const t of tickets) {
+      const el = rows.current.get(t.uid);
+      if (!el) continue;
+      const now = { top: el.offsetTop, stage: t.stage?.name ?? null };
+      next.set(t.uid, now);
+      const was = seen.current.get(t.uid);
+      if (was && was.stage !== now.stage && Math.abs(was.top - now.top) > 1 && !still() && typeof el.animate === 'function') {
+        el.animate([{ transform: `translateY(${was.top - now.top}px)` }, { transform: 'translateY(0)' }], { duration: 560, easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)' });
+      }
+    }
+    seen.current = next;
+    // A row that was moved to another step, or came from another card, lost the focus on the way: it gets it back.
+    const el = focused.current ? rows.current.get(focused.current) : undefined;
+    if (el && document.activeElement !== el && (document.activeElement === null || document.activeElement === document.body)) el.focus({ preventScroll: true });
+  });
+
   return (
     <section className={open ? 'node open' : 'node'} ref={setRef} aria-label={`${COLUMN_LABEL[column]}, ${tickets.length === 1 ? '1 ticket' : `${tickets.length} tickets`}`}>
       <button type="button" className="node-head" aria-expanded={open} onClick={onToggle}>
         <span className="n">{String(index + 1).padStart(2, '0')}</span>
         <span className="t">{COLUMN_LABEL[column]}</span>
         <span className="count">{tickets.length}</span>
+        <i className="chev" aria-hidden="true" />
       </button>
       <div className="node-body">
         {open && stages.length > 0 ? (
-          <>
-            {unplaced.map(row)}
-            {stages.map((s) => {
+          // One flat list, steps and rows side by side: a row that changes step is moved, not made again.
+          [
+            ...unplaced.map(row),
+            ...stages.flatMap((s) => {
               const here = tickets.filter((t) => sameStage(s, t.stage));
-              return (
-                <div key={s.name}>
-                  <div className={here.length > 0 ? 'b-step on' : 'b-step'} title={s.hint ?? undefined}>
-                    <i />
-                    <span>{s.label}</span>
-                  </div>
-                  {here.map(row)}
-                </div>
-              );
-            })}
-          </>
+              return [
+                <div key={`step ${s.name}`} className={here.length > 0 ? 'b-step on' : 'b-step'} title={s.hint ?? undefined}>
+                  <i />
+                  <span>{s.label}</span>
+                </div>,
+                ...here.map(row),
+              ];
+            }),
+          ]
         ) : (
           <>
             {(open ? tickets : shown).map(row)}
@@ -374,9 +511,19 @@ function StageCard({ index, column, tickets, stages, ready, open, onToggle, sele
   );
 }
 
-function TicketRow({ ticket, selected, onSelect, showProject }: { ticket: Ticket; selected: boolean; onSelect: (uid: string) => void; showProject: boolean }) {
+interface TicketRowProps {
+  ticket: Ticket;
+  mark: Mark | undefined;
+  selected: boolean;
+  onSelect: (uid: string) => void;
+  showProject: boolean;
+  setRef: (el: HTMLElement | null) => void;
+}
+
+function TicketRow({ ticket, mark, selected, onSelect, showProject, setRef }: TicketRowProps) {
+  const className = ['t-row', selected && 'sel', mark].filter(Boolean).join(' ');
   return (
-    <button type="button" className={selected ? 't-row sel' : 't-row'} aria-current={selected ? 'true' : undefined} onClick={() => onSelect(ticket.uid)}>
+    <button type="button" ref={setRef} className={className} aria-current={selected ? 'true' : undefined} onClick={() => onSelect(ticket.uid)}>
       <span className="id">{ticket.label}</span>
       <StateChip ticket={ticket} />
       <span className={ticket.title ? 'ti' : 'ti none'}>{ticket.title ?? 'No title yet'}</span>

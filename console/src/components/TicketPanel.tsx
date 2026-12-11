@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../api/client';
 import { useEscape } from '../hooks/useEscape';
 import type { AnswerResult, Ask, AttentionItem } from '../api/types';
-import { COLUMN_LABEL, COLUMNS, progress, type Ticket } from '../model/flow';
+import { COLUMN_LABEL, COLUMNS, progress, stuck, type Rest, type Ticket } from '../model/flow';
 import { ago, safeUrl, tokens, took } from '../model/format';
 import { StateChip } from './Chip';
 import { Icon } from './Icon';
@@ -144,11 +144,8 @@ function TicketView({ ticket, refusals, readAt, now, refresh }: ViewProps) {
   const canStop = live && runId !== null;
   const canResume = ticket.state === 'failed' && runId !== null;
   // Archon refuses to close a ticket while a run, a queued start or an open question holds it.
-  const canClose =
-    ticket.column !== null &&
-    ticket.column !== 'merged' &&
-    (ticket.state === 'failed' || ticket.state === 'stopped') &&
-    !ticket.asks.some((a) => a.kind === 'attention');
+  // A ticket that goes nowhere by itself can be closed: a failed or stopped one, one whose run was stopped, one that rests for good.
+  const canClose = stuck(ticket) && !ticket.asks.some((a) => a.kind === 'attention');
   const stopping = confirm?.kind === 'stop' && canStop && confirm.runId === runId ? confirm : null;
   const closing = confirm?.kind === 'close' && canClose;
 
@@ -254,6 +251,8 @@ function TicketView({ ticket, refusals, readAt, now, refresh }: ViewProps) {
         {notices.map((item) => (
           <Notice key={item.ref} item={item} now={now} />
         ))}
+
+        {ticket.rest && ticket.rest !== 'between' && <p className="note">{RESTS[ticket.rest]}</p>}
 
         {said && (
           <p className="note" role="status">
@@ -385,6 +384,13 @@ function Entry({ who, alt, children }: { who: string; alt?: boolean; children: R
     </div>
   );
 }
+
+/** Why nothing happens on a ticket that rests on the flow, in words. */
+const RESTS: Record<Exclude<Rest, 'between'>, string> = {
+  stopped: 'Its last run was stopped and nothing is queued. Nothing more happens on it by itself.',
+  idle: 'Nothing runs on this ticket and nothing is queued. Nothing more happens on it by itself.',
+  parts: 'Its work goes on in the tickets it was split into.',
+};
 
 const SAYS: Record<Exclude<AttentionItem['kind'], 'attention'>, string> = {
   awaiting_response: 'The agent waits for a reply.',

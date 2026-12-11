@@ -87,9 +87,16 @@ them; the open ticket sits on the right. From it a person answers an agent's que
 run again, stops a run or closes a ticket. A new ticket is a GitHub issue: Kalvis fills the issue page
 in and opens it. It has a light and a dark theme.
 
+Each card lists its steps, with every ticket under the step it is on, so a ticket is seen going down
+its card; a click on a card's head folds it. A ticket that goes on to another card rides the arrow
+between the two. A ticket shows once Archon has it: Archon reads GitHub once a minute, so a new issue
+appears up to a minute after it got its label. A ticket whose run was stopped, or on which nothing
+ran for two minutes, reads stopped or idle: it counts among the tickets that need a look and can be
+closed from its panel.
+
 It reads and writes through Archon's HTTP API only, with types generated from the description Archon
-publishes (`console/api/openapi.json`, a copy taken from 0.18.0). It keeps two choices in the browser,
-the theme and the panel's width, and nothing else anywhere.
+publishes (`console/api/openapi.json`, a copy taken from 0.18.0). It keeps three choices in the
+browser, the theme, the panel's width and the cards that are folded, and nothing else anywhere.
 
 The image holds both consoles. `FACTORY_CONSOLE` in `docker-compose.yml` names the one Archon serves:
 `kalvis`, or `archon` for Archon's as shipped. While Kalvis is served, Archon's own screens (chat, run

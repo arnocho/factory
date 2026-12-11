@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, segment } from './client';
+import { within } from './live';
 
 const answers = (...list: { status?: number; body: string }[]) => {
   const fetch = vi.fn(async (_path: string, _init?: RequestInit) => {
@@ -63,5 +64,37 @@ describe('the API client', () => {
     expect(segment('acme.software-factory')).toBe('acme.software-factory');
     expect(segment('0f3c9a2e-11aa-4c7e-9b1d-2f6f5f3f8a10')).toBe('0f3c9a2e-11aa-4c7e-9b1d-2f6f5f3f8a10');
     expect(segment('sql:3223')).toBe('sql%3A3223');
+  });
+});
+
+describe('within', () => {
+  const never = (signal: AbortSignal) =>
+    new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new DOMException('stopped', 'AbortError'))));
+
+  it('hands back what the call answers in time', async () => {
+    await expect(within(1000, new AbortController().signal, async () => 'read')).resolves.toBe('read');
+  });
+  it('gives up a call that lasts too long, as an unanswered one', async () => {
+    const outer = new AbortController();
+    const failure = await within(20, outer.signal, never).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ApiError);
+    expect((failure as ApiError).message).toBe('Archon takes too long to answer.');
+  });
+  it('lets a stop from outside stay a stop', async () => {
+    const outer = new AbortController();
+    const pending = within(1000, outer.signal, never).catch((e: unknown) => e);
+    outer.abort();
+    const failure = await pending;
+    expect(failure).toBeInstanceOf(DOMException);
+    expect((failure as DOMException).name).toBe('AbortError');
+  });
+  it('does not start waiting on a call when the page is already gone', async () => {
+    const outer = new AbortController();
+    outer.abort();
+    const failure = await within(1000, outer.signal, async (signal) => {
+      if (signal.aborted) throw new DOMException('stopped', 'AbortError');
+      return 'read';
+    }).catch((e: unknown) => e);
+    expect((failure as DOMException).name).toBe('AbortError');
   });
 });

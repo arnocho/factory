@@ -58,6 +58,8 @@ interface MockTicket {
   limit?: boolean;
   mergedAt: number | null;
   ended: string | null;
+  /** When it was ended; a ticket ended before the made-up factory started has none. */
+  endedAt?: number;
   answers: { at: number; question: string; decision: string; text: string }[];
   files: number;
 }
@@ -79,7 +81,9 @@ function ticket(project: string, n: number, title: string, through: string[], st
 }
 
 const ALL = [...MAIN, 'land'];
-const tickets: MockTicket[] = [
+/** The made-up factory as it is when it starts. */
+const seed = (): MockTicket[] => {
+  const list = [
   ticket('mock-palette', 23, 'Dark mode for the palette page', ['order'], 'running', 4),
   ticket('mock-palette', 22, 'Copy a colour with one click', ['order', 'triage', 'link'], 'queued', 21),
   ticket('mock-palette', 20, 'Share a palette by link', ['order', 'triage', 'link'], 'running', 16),
@@ -96,8 +100,11 @@ const tickets: MockTicket[] = [
   ticket('mock-docs', 7, 'Old idea, dropped', ['order', 'triage', 'close'], 'done', 60 * 30, { ended: 'dropped' }),
   ticket('mock-docs', 11, 'Table of contents on long pages', MAIN.slice(0, 6), 'stopped', 180),
   ticket('mock-docs', 12, 'Link checker for the whole site', MAIN.slice(0, 5), 'waiting', 33, { limit: true }),
-];
-tickets[6]?.answers.push({ at: start - 40 * MIN, question: 'Two ways to sort: by hue, or by hue then lightness?', decision: 'other', text: 'Hue then lightness.' });
+  ];
+  list[6]?.answers.push({ at: start - 40 * MIN, question: 'Two ways to sort: by hue, or by hue then lightness?', decision: 'other', text: 'Hue then lightness.' });
+  return list;
+};
+const tickets: MockTicket[] = seed();
 
 const runId = (t: MockTicket, i: number): string => `run-${t.project}-${t.n}-${i}`;
 const refOf = (t: MockTicket): string => `ask-${t.project}-${t.n}-${t.steps.length}`;
@@ -140,7 +147,7 @@ function toItem(t: MockTicket): ApiItem {
       ? [{ requestId: `req-${t.n}`, workflow: full(nextOf(t)), resource: null, hostId: null, queuedAt: iso(start - 6 * MIN), ahead: 1, blockedBy: null, heldBehind: null, waitsForRunLimit: false }]
       : [],
     merged: t.mergedAt === null ? null : { change: `https://github.com/${project.name}/pull/${t.n + 100}`, commit: 'd'.repeat(40), at: iso(t.mergedAt), recordedAt: iso(t.mergedAt), via: 'land', fromRun: { runId: lastRun?.id ?? '', nodePath: 'land' } },
-    ended: t.ended === null ? null : { kind: 'ended', id: `end-${t.n}`, reason: t.ended, at: iso(start - 60 * 29 * MIN), via: 'console', by: null, fromRun: null },
+    ended: t.ended === null ? null : { kind: 'ended', id: `end-${t.n}`, reason: t.ended, at: iso(t.endedAt ?? start - 60 * 29 * MIN), via: 'console', by: null, fromRun: null },
     answers: t.answers.map((a, i) => ({
       kind: 'ask',
       ref: `answered-${t.n}-${i}`,
@@ -224,17 +231,25 @@ function finish(t: MockTicket, status: ApiRun['status'], outcome: string | null)
   last.status = status;
   last.outcome = outcome;
 }
-function advance(t: MockTicket, next: string, state: TicketState = 'running'): void {
-  finish(t, 'completed', 'ok');
+function begin(t: MockTicket, next: string, state: TicketState = 'running'): void {
   t.steps.push({ stage: next, at: Date.now(), end: null, status: state === 'waiting' ? 'paused' : 'running', outcome: null });
   t.state = state;
   if (next === 'stage-build' && t.files === 0) t.files = 4;
 }
+function advance(t: MockTicket, next: string, state: TicketState = 'running'): void {
+  finish(t, 'completed', 'ok');
+  begin(t, next, state);
+}
+/** As on the real factory: between two runs nothing runs on a ticket for a few seconds, and Archon reads it at rest. */
+const GAP_MS = 2600;
 let turn = 0;
-function work(): void {
+/** True once a check asked the made-up factory to stop moving by itself. */
+let held = false;
+/** One step of work: on the ticket given, else on the running tickets in turn. */
+function work(pick?: MockTicket): void {
   const running = tickets.filter((t) => t.state === 'running');
-  const t = running[turn++ % Math.max(1, running.length)];
-  if (!t) return;
+  const t = pick ?? running[turn++ % Math.max(1, running.length)];
+  if (!t || t.state !== 'running') return;
   const at = t.steps.at(-1)?.stage ?? 'order';
   if (at === 'land') {
     finish(t, 'completed', 'landed');
@@ -242,10 +257,15 @@ function work(): void {
     t.mergedAt = Date.now();
   } else {
     const next = MAIN[MAIN.indexOf(at) + 1] ?? 'landgate';
-    if (next === 'landgate') {
-      advance(t, next, 'waiting');
-      t.ask = true;
-    } else advance(t, next);
+    finish(t, 'completed', 'ok');
+    t.state = 'resting';
+    setTimeout(() => {
+      // Somebody may have closed it meanwhile.
+      if (t.state !== 'resting' || t.ended !== null) return;
+      begin(t, next, next === 'landgate' ? 'waiting' : 'running');
+      if (next === 'landgate') t.ask = true;
+      changed();
+    }, GAP_MS);
   }
   changed();
 }
@@ -368,6 +388,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       finish(t, 'completed', 'dropped');
       t.state = 'done';
       t.ended = 'dropped';
+      t.endedAt = Date.now();
     } else advance(t, 'stage-build');
     changed();
     return send(res, 200, { ref: body.ref, action: 'answer', continues: choose !== 'drop' });
@@ -384,7 +405,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     } else {
       if (t.state !== 'running' && t.state !== 'waiting') return send(res, 409, { error: 'No live owner answered; the run was not changed.' });
       finish(t, 'cancelled', null);
-      t.state = 'stopped';
+      // As Archon reads it: a run that was cancelled leaves the ticket at rest, not stopped by the engine.
+      t.state = 'resting';
       t.ask = false;
       t.limit = false;
     }
@@ -402,8 +424,38 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     t.state = 'resting';
     t.ask = false;
     t.ended = typeof body.reason === 'string' ? body.reason : 'closed';
+    t.endedAt = Date.now();
     changed();
     return send(res, 201, { kind: 'ended', id: `end-${t.n}`, reason: t.ended, at: iso(Date.now()), via: 'console', by: null, fromRun: null });
+  }
+  // Hooks of the made-up factory only, for the checks: back to the start with its clock stopped, the clock on again,
+  // one step of work right now, a new ticket.
+  if (post && path === '/api/mock/hold') {
+    // Back to the first state, and no move of its own from now on: a check then starts from the same factory each time.
+    tickets.splice(0, tickets.length, ...seed());
+    asked.clear();
+    for (const ref of Object.keys(refusals)) delete refusals[ref];
+    turn = 0;
+    held = true;
+    changed();
+    return send(res, 200, { ok: true });
+  }
+  if (post && path === '/api/mock/release') {
+    held = false;
+    return send(res, 200, { ok: true });
+  }
+  if (post && path === '/api/mock/work') {
+    const n = Number(url.searchParams.get('n'));
+    const t = tickets.find((x) => x.n === n);
+    if (!t || t.state !== 'running') return send(res, 409, { error: 'No running ticket has this number.' });
+    work(t);
+    return send(res, 200, { ok: true, at: t.steps.at(-1)?.stage });
+  }
+  if (post && path === '/api/mock/new') {
+    const n = Math.max(...tickets.map((t) => t.n)) + 1;
+    tickets.unshift(ticket('mock-palette', n, 'A ticket that just came in', ['order'], 'running', (start - Date.now()) / MIN));
+    changed();
+    return send(res, 200, { ok: true, n });
   }
   return send(res, 404, { error: `The made-up factory has no ${req.method ?? ''} ${path}.` });
 }
@@ -412,7 +464,9 @@ export function mockApi(): Plugin {
   return {
     name: 'kalvis-mock-api',
     configureServer(server) {
-      const timer = setInterval(work, 9000);
+      const timer = setInterval(() => {
+        if (!held) work();
+      }, 9000);
       server.httpServer?.on('close', () => clearInterval(timer));
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith('/api')) return next();
