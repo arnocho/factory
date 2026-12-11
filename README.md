@@ -210,6 +210,12 @@ returns a change.
 The app of a change is not merged code. It is started with an environment of its own, without the
 factory's credentials, on a port that is not the console's, and an error page is never stored.
 
+What answers to a pointer or to the keys is tried on the running page, not read in the code: the
+pointer goes on what the change adds, then just outside it and on the neighbour's side of each border.
+For that the browser of the checks has a mouse: `scripts/factory-chromium` starts Chromium with a
+pointer that hovers, where headless Chromium alone is taken for a touch screen. The app starts from a
+copy of the checkout that holds a copy of its dependencies, never a link to them.
+
 ## Rulings
 
 `config/policy/rulings.md` holds the answers the owner has already given, the same for every project: one

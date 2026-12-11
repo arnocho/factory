@@ -1,0 +1,11 @@
+#!/bin/sh
+# Chromium as the factory's agents start it through `agent-browser` (AGENT_BROWSER_EXECUTABLE_PATH
+# in the Dockerfile names this file).
+#
+# Headless Chromium has no mouse of its own, so a page takes it for a touch screen: the media
+# queries `hover` and `pointer` answer `none`, and whatever the page keeps for a pointer that hovers
+# is either shown at once or never. These settings give the page a mouse, as on a desktop
+# (hover type 2 is "hover", pointer type 4 is "fine"). Checked on Chromium 156.
+exec /usr/bin/chromium \
+  --blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4 \
+  "$@"

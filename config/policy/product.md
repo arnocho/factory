@@ -5,6 +5,9 @@ which holds for everything this file does not say.
 
 - **The browser tool is `agent-browser`.** It is installed on this machine; `agent-browser --help` says
   how to use it. Close the browser before you end.
+- **Its browser has a mouse.** A page sees a pointer that hovers, as on a desktop.
+  `agent-browser mouse move <x> <y>` puts the pointer at a place on the page, and
+  `agent-browser hover <selector>` puts it on an element.
 - **Port 3000 on this machine is not yours.** The factory's own console listens there and shows other
   work. Never open it and never take a picture of it.
 
@@ -16,8 +19,14 @@ picture of it there. A maintainer who opens the pull request sees the result wit
 ### Starting the app
 
 - Start it from your copy of the checkout under your scratch directory, as your instructions say, never
-  in the checkout itself. Reuse the dependencies the checkout already has installed when you can;
-  install, with the lockfile locked, only when you must.
+  in the checkout itself.
+- Reuse the dependencies the checkout already has installed: copy them into your copy (`cp -a`), never
+  link to them. A tool that builds the pages can refuse dependencies that sit outside the project, and
+  the page then answers with an error that is not the change's. Install, with the lockfile locked, only
+  when the checkout has none.
+- A page that answers with an error from your copy is not yet a finding and not yet a limit of this
+  machine: stop the app, read what it printed, and start it once more from a fresh copy before you
+  conclude.
 - Start it the way a developer of the project runs it while working, never by its build: the build is
   the host's to run.
 - Give it an environment of its own: `PATH`, a `HOME` under your scratch directory and the port, and
@@ -28,6 +37,31 @@ picture of it there. A maintainer who opens the pull request sees the result wit
 - Start it as the leader of a process group of its own (`setsid`), and end that whole group by its id as
   soon as the pictures are taken, before you do anything else. Then check that nothing listens on your
   port any more.
+
+### Trying what answers to the pointer or the keys
+
+Reading the code does not show what a page does under a pointer. When the item says, or the change
+makes, something appear, move or change on hover, on focus, on a click or on a key, try it on the
+running page:
+
+- Ask the page once whether it sees a mouse: `agent-browser eval "matchMedia('(hover: hover)').matches"`
+  answers `true`. When it answers `false`, the page takes the browser for a touch screen and nothing
+  about hovering can be seen: say so.
+- Find the element that answers to the pointer, which can be larger than what appears, and where its
+  edges are (`agent-browser get box <selector> --json`).
+- Put the pointer on it, and see that the page does what the item says.
+- Then put the pointer just outside it, a few pixels past each edge, and on the neighbour's side of
+  every border it shares with a neighbour. What belongs to one element must not answer from the next
+  one. One element of each kind is enough: one that has a neighbour on each side.
+- Reach it with the keys too when the item names them.
+
+Screenshots you take to look at the page are yours and are not stored. The limit of two, below, is for
+the pictures left on the pull request.
+
+Say in your result where the pointer was and what the page showed there. A line of the item about
+something a person sees is checked only when you saw it on the page. One you only read in the code is
+not checked: say `not checked` for it, with what kept you from seeing it. What you saw go wrong is a
+finding like any other.
 
 ### Taking the picture
 
@@ -62,8 +96,9 @@ picture of it there. A maintainer who opens the pull request sees the result wit
 - A change nobody sees in a browser (documentation, configuration, tests, code that runs on a server
   only) gets no picture and no comment.
 - A picture never decides your outcome. When you could not take it, store it or write the comment, say
-  why in one sentence of your summary and judge the change as you would have without it. An app that
-  does not start because of the change is a finding of its own, as it always was.
+  why in one sentence of your summary and judge the change as you would have without it. What you could
+  not see on the page stays not checked, as said above. An app that does not start because of the
+  change is a finding of its own, as it always was.
 
 This file takes the place of a product policy the project could name in its settings file
 (`.archon/packs/dynamous-community.archon-software-factory.yaml` in its repository). When that file names

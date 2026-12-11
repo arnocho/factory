@@ -30,6 +30,12 @@ COPY scripts/apply-policies.py /usr/local/bin/factory-apply-policies
 COPY scripts/live.py /usr/local/bin/factory-live
 RUN chmod 0755 /usr/local/bin/factory-forge-sync /usr/local/bin/factory-entrypoint /usr/local/bin/factory-apply-policies \
     /usr/local/bin/factory-live
+# The browser the agents drive (`agent-browser`) starts Chromium through this file, which gives
+# the page a mouse: without it a page takes headless Chromium for a touch screen, and nothing that
+# happens under a pointer can be checked (see scripts/factory-chromium).
+COPY scripts/factory-chromium /usr/local/bin/factory-chromium
+RUN chmod 0755 /usr/local/bin/factory-chromium
+ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/local/bin/factory-chromium
 # The live app (scripts/live.py) runs in a second container made from this image, see
 # docker-compose.yml. The project's commands run there as this user, which owns nothing; its
 # number is fixed so that a rebuilt image still fits the volume.
