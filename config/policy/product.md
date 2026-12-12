@@ -8,6 +8,8 @@ which holds for everything this file does not say.
 - **Its browser has a mouse.** A page sees a pointer that hovers, as on a desktop.
   `agent-browser mouse move <x> <y>` puts the pointer at a place on the page, and
   `agent-browser hover <selector>` puts it on an element.
+- **What someone sees is measured.** For a change someone sees, hold it to `design.md`, beside this
+  file: take the measures it lists, and return or note what they show as it says.
 - **Port 3000 on this machine is not yours.** The factory's own console listens there and shows other
   work. Never open it and never take a picture of it.
 

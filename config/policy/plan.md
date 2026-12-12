@@ -28,6 +28,8 @@ apply to this change gets "none" and a few words of reason.
   says what a person sees. Where the item is silent, decide from the project's design and name the
   place you read it. Where the design is silent too, follow the nearest existing element. A state alone
   is never an ask, and deciding one adds no feature the item does not name.
+- **A change a person sees gets its design contract.** Read `design.md`, beside this file, and write the
+  contract it describes into the plan. The states above are part of it.
 - **Each failure has an answer.** For each thing in the change that can fail (a network call, a read or
   a write, input that does not parse, a permission refused), the plan says what the person sees and what
   is recorded, the way the project already handles such a failure.
@@ -39,7 +41,9 @@ apply to this change gets "none" and a few words of reason.
   already stored, and how the change is undone.
 - **What the project has comes before a new dependency.** Plan with the language, the libraries and the
   tools the project already uses. A new dependency is one option among the others: weigh its size, its
-  upkeep and its license, and say what doing without it would take.
+  upkeep and its license, and say what doing without it would take. A version you choose or raise is
+  checked at its source on the day (the registry, the tags of its repository): that it exists, and
+  which one is the newest. It is never taken from another project.
 - **A library is read at the installed version.** What the plan says an API does comes from the source
   or the documentation of the version installed in the project, and the plan names the file it read.
   When the dependencies are not installed in your checkout, take the version from the lockfile and say

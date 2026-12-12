@@ -143,6 +143,14 @@ check("the unreadable one is named", [line.split(":")[0] for line in skipped], [
 root = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))
 named = sorted({value for settings in ap.DOCUMENTS.values() for value in settings.values()} | {ap.RULINGS})
 check("every named file is under /opt/factory/policy", [p for p in named if os.path.dirname(p) != "/opt/factory/policy"], [])
+import re
+policy_dir = os.path.join(root, "config", "policy")
+quoted = sorted({(name, doc) for name in os.listdir(policy_dir) if name.endswith(".md")
+                 for doc in re.findall(r"`([a-z-]+\.md)`", open(os.path.join(policy_dir, name)).read())})
+check("every policy file a policy points to exists beside it",
+      [f"{name} names {doc}" for name, doc in quoted if not os.path.isfile(os.path.join(policy_dir, doc))], [])
+check("the plan, the build and the product check point to the design policy",
+      [name for name in ("plan.md", "build.md", "product.md") if (name, "design.md") not in quoted], [])
 check("every named file exists in config/policy",
       [p for p in named if not os.path.isfile(os.path.join(root, "config", "policy", os.path.basename(p)))], [])
 switch("policy")

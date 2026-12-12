@@ -19,6 +19,11 @@ which holds for everything this file does not say.
   was known, returns the change, unless the line says why and the reason holds.
 - **No error is swallowed.** An error the change catches and neither shows, records nor passes on returns
   the change, unless falling back is the intended behaviour and the code says so.
+- **A security filter is run, never only read.** When the change adds or alters a filter that keeps
+  something out for safety (the redaction of secrets, a list of allowed paths or commands, the refusal
+  of unsafe input), call the filter itself on a batch of made-up values shaped like real ones, and look
+  for what gets through. A case that gets through returns the change. Never run the command the filter
+  guards, and never put a real secret in a finding.
 - **What was declined stays declined.** Do not raise again what an earlier round raised and the builder
   declined with a reason. If it still matters, write it once as a note. The exception is a line of the
   item's "Done when": a declined line is not dropped, it goes to the verdict as it stands.

@@ -198,6 +198,16 @@ change brings, and says early when the change will touch a path the land policy 
 reads the review and test policies before it writes, follows the file it is in, sees each test fail
 once, looks at what someone will see before the checks do, and leaves no process running.
 
+## Design
+
+`config/policy/design.md` holds what the factory asks of any change a person sees, in every project.
+The plan reads it to write a design contract (place, tokens, sizes, states, motion, words), the builder
+builds to it, and the product check measures the result in the browser. It says whose design decides
+(the item, then the project's design document, then the screens that exist), sets a floor that returns
+a change when what it adds does not meet it (contrast, keyboard, target sizes, nothing cut, reduced
+motion), and names the defaults a person reads as made by a machine, which are only ever a note. The project keeps one design: no colour, font
+or icon set it does not already have.
+
 ## Review and tests
 
 `config/policy/review.md` and `config/policy/tests.md` hold what the factory asks of every change, in
@@ -206,7 +216,8 @@ settled on its item, to a control that works with the keyboard, to no check swit
 swallowed. The test check asks for one test for each behaviour "Done when" names, a failing test with a
 bug fix, and no test deleted or loosened; a wrong test returns a change in any round, and after the first
 round a missing test is only a note, except for what decides money, a permission or a secret. No test is
-asked for how something looks. Both keep what a builder declined with a reason from coming back.
+asked for how something looks. Both keep what a builder declined with a reason from coming back. A
+security filter a change adds or alters is called on made-up values, never only read.
 
 ## A picture on the pull request
 

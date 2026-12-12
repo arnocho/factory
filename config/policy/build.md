@@ -17,6 +17,8 @@ stack, its design, its commands. They hold as they are, and on those matters the
   pattern beside an existing one is a matter for the plan: stop and say so.
 - **A library is read at the installed version.** Before you call an API you have not read in this
   project, read it in the source or the documentation of the installed version.
+- **For a change a person sees, read `design.md`**, beside this file, and build to the plan's design
+  contract.
 
 ## The code
 
@@ -27,7 +29,8 @@ stack, its design, its commands. They hold as they are, and on those matters the
   with what the next reader needs to find the cause. What a person sees on a failure is what the plan
   says, shown the way the project shows failures.
 - **Nothing is left behind.** No debug output, no commented-out code, no unused name, no note about work
-  for later. What the change makes unnecessary is removed in the same change.
+  for later. What the change makes unnecessary is removed in the same change. A setting turned on only
+  to try the change (a flag, a skipped step, a forced option) does not stay in it.
 - **A comment says why.** Write one where the reason is not in the code: a limit, a trade, a trap. Write
   none that repeats the line under it.
 - **No secret and nothing personal.** No key, token, password, real name, address or private data in
@@ -67,12 +70,14 @@ stack, its design, its commands. They hold as they are, and on those matters the
   start the software once, at the end, and look at it with `agent-browser` (`agent-browser --help` says
   how). See first that the page is the app's own and no error page. Then make one pass: at the sizes
   the plan names, with the pointer and the keys when the change answers to them, and on each side of a
-  border it shares with a neighbour. Fix what you see, and close the browser. In a fix round, look
+  border it shares with a neighbour. Take the measures `design.md` lists for what the change adds. Fix
+  what you see, and close the browser. In a fix round, look
   again only when the fix alters what someone sees.
 - **What the plan said must keep working, works.** Run each check the plan lists for behaviour that
   already existed, and say what it showed.
 - **Docs still tell the truth.** Search the project's documents for the names and the behaviour you
-  changed, and bring each sentence the change makes untrue in line.
+  changed, and bring each sentence the change makes untrue in line. Write into them only what you
+  verified in the code or by running it.
 - **In a fix round, each finding gets one answer.** Fix it and say what you changed. Decline one only
   when the item, the plan's `not_doing` or a ruling says so, and name which: any other decline goes to
   the maintainer as a question. Run again the check that shows the finding and say what it showed.
