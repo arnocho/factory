@@ -43,13 +43,14 @@ DOCUMENTS = {
     "landgate": {"land_policy": f"{POLICY_DIR}/land.md"},
     "land": {"land_policy": f"{POLICY_DIR}/land.md"},
     "landed": {"land_policy": f"{POLICY_DIR}/land.md"},
-    # The stages with no policy of their own here (plan, split, build, the host round) get the
-    # common one, so that each of them has a policy file in config/policy/ and finds the factory's
-    # rulings (rulings.md) beside it. The stage-* workflows hand each setting on to the stage they
-    # include (build; review, the test check, the product review; the host round).
-    "plan": {"plan_policy": f"{POLICY_DIR}/common.md"},
+    # The stage-* workflows hand each setting on to the stage they include (build; review, the
+    # test check, the product review; the host round).
+    "plan": {"plan_policy": f"{POLICY_DIR}/plan.md"},
+    "stage-build": {"build_policy": f"{POLICY_DIR}/build.md"},
+    # The stages with no policy of their own here (split, the host round) get the common one, so
+    # that each of them has a policy file in config/policy/ and finds the factory's rulings
+    # (rulings.md) beside it.
     "split": {"split_policy": f"{POLICY_DIR}/common.md"},
-    "stage-build": {"build_policy": f"{POLICY_DIR}/common.md"},
     "stage-check": {"review_policy": f"{POLICY_DIR}/review.md", "test_policy": f"{POLICY_DIR}/tests.md",
                     "product_policy": f"{POLICY_DIR}/product.md"},
     "stage-host": {"host_policy": f"{POLICY_DIR}/common.md"},

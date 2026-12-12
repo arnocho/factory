@@ -1,15 +1,20 @@
-# Models for the factory's roles: the "balanced" setup chosen on 2026-12-09, changed on 2026-12-10.
-# Opus where a weak call costs the most: the plan, the code review and the land gate, which
-# merges by itself since 2026-12-10 (FACTORY_LAND_GATE: policy in docker-compose.yml).
-# Sonnet for building, the other checks and the short judgments. Since 2026-12-10 also for the
-# product check: the checks were 64% of a ticket's tokens.
+# Models for the factory's roles: the "balanced" setup chosen on 2026-12-09, changed on 2026-12-10
+# and on 2026-12-12.
+# Opus where a weak call costs the most: the plan, the build, the code review, the product check
+# and the land gate, which merges by itself since 2026-12-10 (FACTORY_LAND_GATE: policy in
+# docker-compose.yml). Sonnet for the test check and the short judgments.
+# Since 2026-12-12 the builder and the product check are on Opus: the first build decides how many
+# check rounds follow, and a product check on the builder's model can share its blind spots (a
+# change it approved on 2026-12-11 needed a second ticket). The product check had gone to Sonnet
+# on 2026-12-10, when the checks were 64% of a ticket's tokens: compare the rounds and the tokens
+# with `archon metrics --project <project> --compare <the time of this change>`.
 # Claude Code only, on the subscription: no Codex, no paid API.
 aliases:
   '@planner': { provider: claude, model: opus }
   '@reviewer': { provider: claude, model: opus }
-  '@product-reviewer': { provider: claude, model: sonnet }
+  '@product-reviewer': { provider: claude, model: opus }
   '@land-gate': { provider: claude, model: opus }
-  '@builder': { provider: claude, model: sonnet }
+  '@builder': { provider: claude, model: opus }
   '@manager': { provider: claude, model: sonnet }
   '@test-checker': { provider: claude, model: sonnet }
   '@simplifier': { provider: claude, model: sonnet }

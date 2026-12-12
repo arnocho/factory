@@ -9,3 +9,15 @@ item is not written here; it is recorded on the item.
   and nobody writes one: a reviewer reads the sentence against the behaviour. A test of prose guards
   wording, not behaviour. A test the work item itself asks for, and the tests that already exist, stand.
   (2026-12-10.)
+- **One browser is enough for the checks.** They run in the Chromium this machine has. That another
+  browser was not tried is neither a finding nor a note. A behaviour the work item itself names for
+  another browser stands. (2026-12-12.)
+- **A feature a person can use gets its line in the README**, when the README describes what the
+  software does: one line, in the same change, and no test for it. (2026-12-12.)
+- **Between two ways that differ little, the simpler one.** When two ways deliver the item and differ
+  little in what they cost or give, take the simpler, say which in a line, and go on. It is not an ask.
+  (2026-12-12.)
+- **No page scrolls sideways.** At every width the project supports, whether or not the work item says
+  so. A change that makes a page scroll sideways is returned. A part made to scroll, such as a wide
+  table, stands. (2026-12-12.)
+- **No em dash in text the product shows a person.** A comma, a colon or two sentences. (2026-12-12.)

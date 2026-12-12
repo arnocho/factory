@@ -5,6 +5,7 @@ spec = importlib.util.spec_from_file_location("ap", sys.argv[1]); ap = importlib
 PACK = "dynamous-community/archon-software-factory"
 LAND, TRIAGE, COMMON = "/opt/factory/policy/land.md", "/opt/factory/policy/triage.md", "/opt/factory/policy/common.md"
 REVIEW, TESTS, PRODUCT = "/opt/factory/policy/review.md", "/opt/factory/policy/tests.md", "/opt/factory/policy/product.md"
+PLAN, BUILD = "/opt/factory/policy/plan.md", "/opt/factory/policy/build.md"
 FAILED = []
 
 
@@ -50,6 +51,8 @@ def bindings():
         "triage": (f"{PACK}:triage", {}),
         "build": (f"{PACK}:stage-build", {"next": "land"}),
         "plan": (f"{PACK}:plan", {}),
+        "plan-earlier-file": (f"{PACK}:plan", {"plan_policy": COMMON}),
+        "build-earlier-file": (f"{PACK}:stage-build", {"build_policy": COMMON}),
         "split": (f"{PACK}:split", None),
         "check": (f"{PACK}:stage-check", {}),
         "check-own-review": (f"{PACK}:stage-check", {"review_policy": "/mine/review.md"}),
@@ -70,9 +73,12 @@ check("gate without inputs", inputs_of(folder, "gate-no-inputs"), {"land_policy"
 check("land gets the policy, no switch", inputs_of(folder, "land"), {"land_policy": LAND})
 check("landed keeps its other input", inputs_of(folder, "landed"), {"other": "x", "land_policy": LAND})
 check("triage as before", inputs_of(folder, "triage"), {"triage_policy": TRIAGE})
-check("build gets the common policy and keeps its input", inputs_of(folder, "build"), {"next": "land", "build_policy": COMMON})
-check("plan gets the common policy", inputs_of(folder, "plan"), {"plan_policy": COMMON})
+check("build gets the build policy and keeps its input", inputs_of(folder, "build"), {"next": "land", "build_policy": BUILD})
+check("plan gets the plan policy", inputs_of(folder, "plan"), {"plan_policy": PLAN})
 check("split gets the common policy", inputs_of(folder, "split"), {"split_policy": COMMON})
+check("a plan or a build that held the common policy moves to its own",
+      (inputs_of(folder, "plan-earlier-file"), inputs_of(folder, "build-earlier-file")),
+      ({"plan_policy": PLAN}, {"build_policy": BUILD}))
 check("the check stage gets the review, test and product policies", inputs_of(folder, "check"),
       {"review_policy": REVIEW, "test_policy": TESTS, "product_policy": PRODUCT})
 check("a binding that held another of the factory's files follows the table", inputs_of(folder, "check-earlier-file"),
@@ -85,8 +91,9 @@ check("no stage gets the land gate's switch but the gate",
       [n for n in bindings() if "land_gate" in (inputs_of(folder, n) or {})], ["gate", "gate-no-inputs", "own-policy"])
 check("a document chosen by hand stays, the switch is the factory's",
       inputs_of(folder, "own-policy"), {"land_policy": "/mine.md", "land_gate": "policy"})
-check("files changed", sorted(changed), ["build.json", "check-earlier-file.json", "check-own-review.json", "check.json", "gate-no-inputs.json", "gate.json",
-                                         "host.json", "land.json", "landed.json", "own-policy.json", "plan.json", "split.json", "triage.json"])
+check("files changed", sorted(changed), ["build-earlier-file.json", "build.json", "check-earlier-file.json", "check-own-review.json", "check.json",
+                                         "gate-no-inputs.json", "gate.json", "host.json", "land.json", "landed.json", "own-policy.json",
+                                         "plan-earlier-file.json", "plan.json", "split.json", "triage.json"])
 check("nothing skipped", skipped, [])
 check("a second pass changes nothing", ap.apply(folder), ([], []))
 check("no temporary file is left", [n for n in os.listdir(folder) if not n.endswith(".json")], [])
@@ -158,7 +165,7 @@ check("a product policy chosen by hand stays", inputs_of(moved, "check-own-produ
 check("a path in a neighbouring folder is one chosen by hand", inputs_of(moved, "neighbour"),
       {"review_policy": "/opt/factory/policy-old/x.md", "test_policy": TESTS, "product_policy": PRODUCT})
 check("a factory file the table no longer names for a stage is taken away", inputs_of(moved, "dropped"),
-      {"plan_policy": COMMON, "other_policy": "/mine/other.md", "next": "x"})
+      {"plan_policy": PLAN, "other_policy": "/mine/other.md", "next": "x"})
 check("also on a stage the table does not know", inputs_of(moved, "not-a-stage"), {"kept": "y"})
 
 # 6. main(): with every policy file there, documents and switch are written and it exits 0. With one

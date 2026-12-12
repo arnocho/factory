@@ -17,6 +17,7 @@ builder. Those stay complete.
 - A comment or a report: at most 6 lines. A pull request description: at most 8 lines.
 - A reply in the chat: at most 6 lines, unless the person asked for a draft or a list.
 - Say each thing once. Leave out what the reader already sees in the issue or in the diff.
+- No em dash: a comma, a colon or two sentences.
 - A field you must fill and have nothing for gets a few words, not a paragraph.
 
 When a limit would hide the one fact the maintainer needs to decide, keep that fact and cut the rest.

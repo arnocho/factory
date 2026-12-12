@@ -51,9 +51,9 @@ API asks for no login. `WEB_UI_ORIGIN` keeps another site open in the browser fr
 keep such a site from sending it a request, which Archon 0.18.0 accepts without checking where it comes
 from.
 
-`config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan and the
-code review and the land gate, Sonnet for the rest. It ships in the image and is installed at every
-start: change it, then run `scripts/factory build`. Archon runs at most four runs at once
+`config/factory-run-config.yaml` sets the model for each of the factory's roles: Opus for the plan, the
+build, the code review, the product check and the land gate, Sonnet for the rest. It ships in the image
+and is installed at every start: change it, then run `scripts/factory build`. Archon runs at most four runs at once
 (`concurrency: runs: 4`) and its chat answers with Sonnet (`assistants: claude: model: sonnet`); both are
 in `/.archon/config.yaml`, which lives in the data volume only and is read when Archon starts.
 
@@ -144,7 +144,8 @@ A vague ticket gets questions before anyone builds it.
 
 - **From an issue.** Triage holds every issue, in every project, to the factory's own bar
   (`config/policy/triage.md`, given to each project's triage at start by `scripts/apply-policies.py`): the goal,
-  what changes, how to check it is done, a visual direction for anything visible, and what is out of scope.
+  what changes, how to check it is done, where anything visible lives, and what is out of scope. How it
+  should look is "follow the existing design" unless the issue says otherwise.
   When something is missing, it asks at most five questions, each with a proposed answer. Archon shows them
   in its console and posts them on the issue. It sends nothing to Slack for a question a finished stage left,
   so `scripts/forge-sync.py` announces each one in the Slack channel. Answer by writing a comment on the
@@ -187,6 +188,16 @@ old value stays (`FORCE=1 scripts/factory build` applies it at once and cuts tha
 stage and the landed check at every start, where they win over a project's own settings file. Its
 offline tests: `python3 -I tests/test_apply_policies.py scripts/apply-policies.py`.
 
+## Plan and build
+
+`config/policy/plan.md` and `config/policy/build.md` hold what the factory asks of every plan and every
+build, in every project, on top of the pack's defaults and of the project's own guidance, which keeps
+the last word on its stack, its design and its commands. The plan gives each "Done when" line its proof,
+names the existing behaviour the change must keep working, decides each state and each failure the
+change brings, and says early when the change will touch a path the land policy protects. The builder
+reads the review and test policies before it writes, follows the file it is in, sees each test fail
+once, looks at what someone will see before the checks do, and leaves no process running.
+
 ## Review and tests
 
 `config/policy/review.md` and `config/policy/tests.md` hold what the factory asks of every change, in
@@ -224,8 +235,8 @@ ask again what a ruling answers. Add an entry when the factory asks the same thi
 `scripts/factory build`.
 
 A stage looks for that file beside the policy it was given. So every stage is given one from
-`config/policy/`: triage, review, the test check, the product review and the landing stages have their
-own, and plan, split, build and the host round get `common.md`, which adds no rule and points to the
+`config/policy/`: triage, plan, build, review, the test check, the product review and the landing stages
+have their own, and split and the host round get `common.md`, which adds no rule and points to the
 rulings. To hold one of those stages to more in every project, write its policy there and name it in
 `scripts/apply-policies.py`.
 

@@ -11,8 +11,9 @@ An item can be built as it stands only when it says, or its discussion and the o
 1. **Goal**: what the change is for, in one or two sentences.
 2. **What changes**: what someone using the project will see or be able to do, in observable terms.
 3. **Done when**: how to check it is finished, as acceptance criteria someone can verify.
-4. **Visual direction**, for any change someone sees: where it lives, and how it should look (a
-   reference, a style, or "follow the existing design").
+4. **Visual direction**, for any change someone sees: where it lives, and how it should look. How it
+   should look, when the item does not say, is "follow the existing design": that is settled and never
+   a question. Where it lives is still asked when the item does not say.
 5. **Out of scope**, when the item could grow: what it does not include.
 
 When any of these is missing and an engineer would have to guess it, judge the item `shape`, even when
