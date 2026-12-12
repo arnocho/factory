@@ -9,8 +9,10 @@ which holds for everything this file does not say.
   "Out of scope" excludes.
 - **What someone sees follows the item's visual direction.** For a change someone sees, what it shows
   against the visual direction the item states returns the change. A difference from the project's design
-  document returns it in the first round only; after that it is a note. Taste beyond what they state is
-  always a note.
+  document returns it in the first round only; after that it is a note. On a new screen, only the
+  lines of that document that speak for the whole product count: a size or a layout it gives for
+  another screen does not bind the new one, and a line the item lifts is lifted. Taste beyond what
+  they state is always a note.
 - **A control works without a mouse.** A control the change adds that cannot be reached and used with the
   keyboard alone, or that has no text name, returns the change. So does a control whose keyboard access
   or name the change breaks. A control that already lacked them before the change is noticed, not

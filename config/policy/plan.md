@@ -29,7 +29,11 @@ apply to this change gets "none" and a few words of reason.
   place you read it. Where the design is silent too, follow the nearest existing element. A state alone
   is never an ask, and deciding one adds no feature the item does not name.
 - **A change a person sees gets its design contract.** Read `design.md`, beside this file, and write the
-  contract it describes into the plan. The states above are part of it.
+  contract it describes into the plan. The states above are part of it. For a new screen that presents,
+  the contract opens with its idea. When the project's own instructions name something to read before
+  a change to the interface (a design document, a guide, a skill), read it whole first, and name in a
+  line one thing you took from it. It adds no colour or typeface to the project and creates no ask:
+  where it says to confirm something with someone, decide and say what you decided.
 - **Each failure has an answer.** For each thing in the change that can fail (a network call, a read or
   a write, input that does not parse, a permission refused), the plan says what the person sees and what
   is recorded, the way the project already handles such a failure.

@@ -18,7 +18,10 @@ stack, its design, its commands. They hold as they are, and on those matters the
 - **A library is read at the installed version.** Before you call an API you have not read in this
   project, read it in the source or the documentation of the installed version.
 - **For a change a person sees, read `design.md`**, beside this file, and build to the plan's design
-  contract.
+  contract. When the project's own instructions name something to read before a change to the
+  interface (a design document, a guide, a skill), read it whole first, and name in `checked` one
+  thing you took from it. It adds no colour or typeface to the project and creates no ask: where it
+  says to confirm something with someone, decide and say what you decided.
 
 ## The code
 
@@ -70,9 +73,12 @@ stack, its design, its commands. They hold as they are, and on those matters the
   start the software once, at the end, and look at it with `agent-browser` (`agent-browser --help` says
   how). See first that the page is the app's own and no error page. Then make one pass: at the sizes
   the plan names, with the pointer and the keys when the change answers to them, and on each side of a
-  border it shares with a neighbour. Take the measures `design.md` lists for what the change adds. Fix
-  what you see, and close the browser. In a fix round, look
-  again only when the fix alters what someone sees.
+  border it shares with a neighbour. For a new screen that presents, look first at a picture of its
+  first view as someone who has never seen the product would: when the eye does not go first to the
+  idea the plan states, or the first view is plain by the two numbers of `design.md`, rework the
+  screen once. Then take the measures `design.md` lists for what the change adds, and give the two
+  numbers in `checked`. Fix what you see, and close the browser. In a fix round, look again only when
+  the fix alters what someone sees.
 - **What the plan said must keep working, works.** Run each check the plan lists for behaviour that
   already existed, and say what it showed.
 - **Docs still tell the truth.** Search the project's documents for the names and the behaviour you

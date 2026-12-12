@@ -201,12 +201,22 @@ once, looks at what someone will see before the checks do, and leaves no process
 ## Design
 
 `config/policy/design.md` holds what the factory asks of any change a person sees, in every project.
-The plan reads it to write a design contract (place, tokens, sizes, states, motion, words), the builder
-builds to it, and the product check measures the result in the browser. It says whose design decides
-(the item, then the project's design document, then the screens that exist), sets a floor that returns
-a change when what it adds does not meet it (contrast, keyboard, target sizes, nothing cut, reduced
-motion), and names the defaults a person reads as made by a machine, which are only ever a note. The project keeps one design: no colour, font
-or icon set it does not already have.
+The plan reads it to write a design contract (idea, place, tokens, sizes, states, motion, words), the
+builder builds to it, and the product check measures the result in the browser.
+
+- **Whose design decides**: the item, then the project's design document, then the screens that exist.
+  The project keeps one identity (its colours, typefaces, icons and voice).
+- **A new screen that presents gets one strong idea**: the plan says it in a sentence and the first
+  view carries it. A plain first view is returned, by two numbers measured in the browser: the largest
+  text against the paragraphs, and the share of the view the largest element other than text covers.
+  A change inside a screen that exists keeps that screen's design, a screen a person works in gives
+  the room to the work, and a screen of long prose is set for reading.
+- **A floor** that returns a change when what it adds does not meet it: contrast, keyboard, target
+  sizes, nothing cut, reduced motion.
+- **Defaults a person reads as made by a machine**, which are only ever a note.
+
+The plan and the builder also read what the project's own instructions name before a change to the
+interface, such as a design skill, and say that they did.
 
 ## Review and tests
 
