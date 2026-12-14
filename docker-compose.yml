@@ -46,6 +46,18 @@ services:
       # scripts/apply-policies.py writes it into the gate's bindings at every start. Going back is
       # this line, then `scripts/factory start` once no run works (see "Merging" in README.md).
       FACTORY_LAND_GATE: policy
+      # What happens to a change that was approved, fell behind its landing branch, and whose merge
+      # with that branch changed its own lines. `check`: the factory's own checks read it again, then
+      # the gate decides, and an operator is asked only for what is still theirs. Anything else: the
+      # pack's route, straight to the host round and the gate, which asks because no review read the
+      # merge. scripts/apply-policies.py writes it into that one binding at every start. Going back
+      # is this line, then `scripts/factory start` once no run works.
+      FACTORY_CATCHUP_REREAD: check
+      # The same for a change the host round sent back to its builder after it was approved (its pull
+      # request conflicts with the landing branch, or a check of the host fails): `check` has the
+      # factory's own checks read the fix before the host round looks again. Anything else: the pack's
+      # route, straight back to the host round and the gate, which asks.
+      FACTORY_HOSTFIX_REREAD: check
       # The console at http://127.0.0.1:3000. `kalvis`: the factory's own (console/, built into the
       # image). `archon`: Archon's, as shipped. Both read and write through the same API. Going back
       # is this line, then `scripts/factory start` once no run works.

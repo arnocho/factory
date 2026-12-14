@@ -176,6 +176,103 @@ check("a factory file the table no longer names for a stage is taken away", inpu
       {"plan_policy": PLAN, "other_policy": "/mine/other.md", "next": "x"})
 check("also on a stage the table does not know", inputs_of(moved, "not-a-stage"), {"kept": "y"})
 
+# 5b. The route after a catch-up that found the change different from what was approved
+#     (FACTORY_CATCHUP_REREAD): `check` starts the factory's checks, anything else the pack's host round.
+def reread(value):
+    if value is None:
+        os.environ.pop("FACTORY_CATCHUP_REREAD", None)
+    else:
+        os.environ["FACTORY_CATCHUP_REREAD"] = value
+
+
+def routed_folder(bindings):
+    """name -> (the stage started, its inputs, the stage that ended, its outcome)."""
+    folder = tempfile.mkdtemp()
+    for name, (stage, inputs, ended, outcome) in bindings.items():
+        with open(os.path.join(folder, name + ".json"), "w") as handle:
+            json.dump({"binding": {"bindingId": name, "resource": f"pack:github.com/o/r:{stage}", "capacity": 5,
+                                   "launch": {"cwd": "/x", "workflowName": f"{PACK}:{stage}", "inputs": inputs}},
+                       "on": {"runEnded": {"workflowName": f"{PACK}:{ended}", "outcome": outcome, "inputs": {"item": {"input": "item"}}}},
+                       "kept": "as it was"}, handle)
+    return folder
+
+
+def route_of(folder, name):
+    with open(os.path.join(folder, name + ".json")) as handle:
+        data = json.load(handle)
+    assert data["kept"] == "as it was" and data["binding"]["capacity"] == 5 and data["binding"]["bindingId"] == name
+    assert data["on"]["runEnded"]["inputs"] == {"item": {"input": "item"}}, "what the binding listens to changed"
+    return (data["binding"]["launch"]["workflowName"].rsplit(":", 1)[-1], data["binding"]["resource"],
+            data["binding"]["launch"]["inputs"])
+
+
+def routed_bindings():
+    return {
+        "after-catchup-changed": ("stage-host", {"host_policy": COMMON}, "catchup", "changed"),
+        "after-catchup-ready": ("land", {"land_policy": LAND}, "catchup", "ready"),
+        "after-check-approve": ("stage-host", {"host_policy": COMMON}, "stage-check", "approve"),
+        "after-fix": ("stage-host", {"host_policy": COMMON}, "stage-build", "built_for_host"),
+        "by-hand": ("close", {}, "catchup", "changed"),
+    }
+
+
+HOST = ("stage-host", "pack:github.com/o/r:stage-host", {"host_policy": COMMON})
+CHECK = ("stage-check", "pack:github.com/o/r:stage-check", {"review_policy": REVIEW, "test_policy": TESTS, "product_policy": PRODUCT})
+reread("check")
+routed = routed_folder(routed_bindings())
+changed, skipped = ap.apply(routed)
+check("reread on: the catch-up that changed starts the checks, with their policies and slots", route_of(routed, "after-catchup-changed"), CHECK)
+check("reread on: only that binding changed", (changed, skipped), (["after-catchup-changed.json"], []))
+check("reread on: the other host rounds stay", (route_of(routed, "after-check-approve"), route_of(routed, "after-fix")), (HOST, HOST))
+check("reread on: an unchanged catch-up still goes to land", route_of(routed, "after-catchup-ready")[0], "land")
+check("reread on: a stage chosen by hand stays", route_of(routed, "by-hand")[0], "close")
+check("reread on: a second pass changes nothing", ap.apply(routed), ([], []))
+for label, value in (("unset", None), ("empty", ""), ("typo", "chek"), ("upper case", "CHECK"), ("true", "true")):
+    reread(value)
+    back = routed_folder(routed_bindings())
+    reread("check"); ap.apply(back); reread(value)
+    check(f"reread {label}: back to the pack's host round", (ap.apply(back)[0], route_of(back, "after-catchup-changed")),
+          (["after-catchup-changed.json"], HOST))
+reread(" check\n")
+spaced = routed_folder(routed_bindings())
+ap.apply(spaced)
+check("reread with spaces around is check", route_of(spaced, "after-catchup-changed"), CHECK)
+held = routed_folder(routed_bindings())
+check("reread without the documents: the route does not move", (ap.apply(held, documents=False), route_of(held, "after-catchup-changed")),
+      (([], []), HOST))
+reread(None)
+
+# 5c. The route after a fix the host round sent back for (FACTORY_HOSTFIX_REREAD), on its own switch.
+def hostfix(value):
+    if value is None:
+        os.environ.pop("FACTORY_HOSTFIX_REREAD", None)
+    else:
+        os.environ["FACTORY_HOSTFIX_REREAD"] = value
+
+
+hostfix("check")
+fixed = routed_folder(routed_bindings())
+changed, skipped = ap.apply(fixed)
+check("host fix on: the fix starts the checks, with their policies and slots", route_of(fixed, "after-fix"), CHECK)
+check("host fix on: only that binding changed", (changed, skipped), (["after-fix.json"], []))
+check("host fix on: the catch-up keeps the pack's route, the approval still goes to the host round",
+      (route_of(fixed, "after-catchup-changed"), route_of(fixed, "after-check-approve")), (HOST, HOST))
+check("host fix on: a second pass changes nothing", ap.apply(fixed), ([], []))
+reread("check")
+check("both on: the catch-up moves too, the fix stays on the checks",
+      (ap.apply(fixed)[0], route_of(fixed, "after-catchup-changed"), route_of(fixed, "after-fix")),
+      (["after-catchup-changed.json"], CHECK, CHECK))
+hostfix("pack")
+check("host fix off again: only the fix goes back", (ap.apply(fixed)[0], route_of(fixed, "after-fix"), route_of(fixed, "after-catchup-changed")),
+      (["after-fix.json"], HOST, CHECK))
+for label, value in (("unset", None), ("typo", "chek"), ("upper case", "CHECK")):
+    hostfix(value)
+    other = routed_folder(routed_bindings())
+    ap.apply(other)
+    check(f"host fix {label}: the pack's host round", route_of(other, "after-fix"), HOST)
+hostfix(None)
+reread(None)
+
 # 6. main(): with every policy file there, documents and switch are written and it exits 0. With one
 #    missing, the documents are held back, the switch is still written, and it exits 1.
 there = tempfile.mkdtemp()

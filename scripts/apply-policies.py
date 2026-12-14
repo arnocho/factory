@@ -26,6 +26,16 @@ The switch is written whatever else goes wrong: a binding file that cannot be re
 left as it is and named, the others still get it, and a missing policy file holds back the
 documents only. A gate on `policy` with no land policy named asks every time.
 
+- A route (the stage a binding starts): a change its builder rewrote after the checks approved it
+  reaches the land gate unread on two of the pack's routes, and the gate then asks an operator. One is
+  the catch-up that differs from what was approved (a change that fell behind its landing branch), the
+  other is the fix the host round sent back for (a pull request that conflicts, a failing check). Each
+  has a switch in docker-compose.yml, FACTORY_CATCHUP_REREAD and FACTORY_HOSTFIX_REREAD: `check` starts
+  the factory's own checks there instead of the host round, so the rewrite is read before the gate;
+  anything else (or nothing) keeps the pack's route. A switch moves its binding in both directions at
+  the next start, and only together with the documents: the checks never start on a binding that
+  still holds the host round's policy.
+
 scripts/factory-entrypoint.sh runs it at every start of the container, so a project added since
 gets the rules too. The rules themselves are in config/policy/, copied into the image.
 """
@@ -70,14 +80,47 @@ def switches():
     return {"landgate": {"land_gate": land_gate()}}
 
 
-def apply_one(path, switched, documents):
+# (the stage that ended, its outcome) -> the switch that moves its binding, and the stages the binding
+# may start: the pack's own, and the one the switch names.
+ROUTES = {
+    ("catchup", "changed"): ("FACTORY_CATCHUP_REREAD", {"pack": "stage-host", "check": "stage-check"}),
+    ("stage-build", "built_for_host"): ("FACTORY_HOSTFIX_REREAD", {"pack": "stage-host", "check": "stage-check"}),
+}
+
+
+def reread(switch):
+    """`check` only when the switch says exactly that: any other value is the pack's own route."""
+    return "check" if os.environ.get(switch, "").strip() == "check" else "pack"
+
+
+def routes():
+    """(the stage that ended, its outcome) -> the stage its binding starts, read when the script runs."""
+    return {key: stages[reread(switch)] for key, (switch, stages) in ROUTES.items()}
+
+
+def apply_one(path, switched, documents, routed=None):
     """Write the factory's settings into one binding file. True when the file changed."""
     with open(path) as handle:
         data = json.load(handle)
-    launch = (data.get("binding") or {}).get("launch")
+    binding = data.get("binding") or {}
+    launch = binding.get("launch")
     if not isinstance(launch, dict):
         return False
-    stage = str(launch.get("workflowName", "")).rsplit(":", 1)[-1]
+    pack, _, stage = str(launch.get("workflowName", "")).rpartition(":")
+    # The route: only for the ending the table names, only between the two stages it knows (a
+    # stage chosen by hand stays), and only when the documents are written too.
+    ended = data.get("on", {}).get("runEnded") if isinstance(data.get("on"), dict) else None
+    ended = ended if isinstance(ended, dict) else {}
+    key = (str(ended.get("workflowName", "")).rsplit(":", 1)[-1], str(ended.get("outcome", "")))
+    to = (routed or {}).get(key)
+    moved = False
+    if documents and to and pack and stage != to and stage in ROUTES[key][1].values():
+        launch["workflowName"] = f"{pack}:{to}"
+        # The slots the start waits for are the stage's own (the resource ends with its name).
+        resource = binding.get("resource")
+        if isinstance(resource, str) and resource.endswith(":" + stage):
+            binding["resource"] = resource[: -len(stage)] + to
+        stage, moved = to, True
     before = launch.get("inputs") or {}
     if not isinstance(before, dict):
         raise TypeError("its inputs are not an object")
@@ -94,9 +137,10 @@ def apply_one(path, switched, documents):
             if not after.get(name) or str(after[name]).startswith(POLICY_DIR + "/"):
                 after[name] = value
     after.update(switched.get(stage, {}))
-    if after == before:
+    if after == before and not moved:
         return False
-    launch["inputs"] = after
+    if after != before:
+        launch["inputs"] = after
     # Write beside it and rename, as `archon trigger add` does: the engine reads only *.json.
     temporary = path + ".tmp"
     with open(temporary, "w") as handle:
@@ -109,10 +153,10 @@ def apply_one(path, switched, documents):
 def apply(folder=None, documents=True):
     """Every binding file of the folder. Returns the files changed and the files left unread."""
     changed, skipped = [], []
-    switched = switches()
+    switched, routed = switches(), routes()
     for path in sorted(glob.glob(os.path.join(TRIGGERS if folder is None else folder, "*.json"))):
         try:
-            if apply_one(path, switched, documents):
+            if apply_one(path, switched, documents, routed):
                 changed.append(os.path.basename(path))
         except (OSError, ValueError, TypeError, AttributeError) as error:
             skipped.append(f"{os.path.basename(path)}: {error}")
@@ -131,7 +175,9 @@ def main():
         missing.append(RULINGS)
     for line in skipped:
         print(f"factory: binding left as it is, it could not be read or written: {line}", file=sys.stderr)
-    print(f"factory: policies applied to {len(changed)} binding(s), land gate: {land_gate()}", file=sys.stderr)
+    print(f"factory: policies applied to {len(changed)} binding(s), land gate: {land_gate()}, "
+          f"after a catch-up that changed: {routes()[('catchup', 'changed')]}, "
+          f"after a fix for the host: {routes()[('stage-build', 'built_for_host')]}", file=sys.stderr)
     return 1 if missing or skipped else 0
 
 

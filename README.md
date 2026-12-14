@@ -184,9 +184,25 @@ before every merge and says what the policy would have done. Change the line, th
 old value stays (`FORCE=1 scripts/factory build` applies it at once and cuts that run). A change of
 `config/policy/land.md` needs `scripts/factory build`, because the policy is copied into the image.
 
-`scripts/apply-policies.py` writes the switch and the policy into the bindings of the land gate, the land
-stage and the landed check at every start, where they win over a project's own settings file. Its
-offline tests: `python3 -I tests/test_apply_policies.py scripts/apply-policies.py`.
+A change its builder rewrites after the checks approved it is read again before the gate. That happens on
+two routes. On one, the land stage found the change behind its landing branch, and the builder brought it
+up to date with lines that differ from what was approved. On the other, the host round sent the change
+back (a pull request that conflicts, a failing check) and the builder fixed it. The pack sends both
+straight to the host round and the gate, which then asks the owner, because no check read the rewrite.
+The factory starts its own checks there instead (review, tests, product), as a second round: an approval
+goes on to the host round and the gate, which compares the head with that newest approved commit, and a
+finding goes back to the builder. A catch-up that leaves the change's own lines as they were still goes
+straight to land. A change that fell behind a third time since it was planned asks, so that nothing goes
+round for ever.
+
+`FACTORY_CATCHUP_REREAD` and `FACTORY_HOSTFIX_REREAD` in `docker-compose.yml` are the switches, one for
+each route. `check` is the behaviour above, any other value is the pack's route. They are changed and
+applied as `FACTORY_LAND_GATE` is.
+
+`scripts/apply-policies.py` writes the switches, the routes and the policy into the bindings at every
+start (the land gate, the land stage, the landed check and the two routes above), where they win over a
+project's own settings file. Its offline tests:
+`python3 -I tests/test_apply_policies.py scripts/apply-policies.py`.
 
 ## Plan and build
 
